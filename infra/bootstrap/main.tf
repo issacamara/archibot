@@ -86,14 +86,20 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   workload_identity_pool_provider_id = "github-oidc"
   display_name                       = "GitHub OIDC"
 
-  attribute_mapping = {
-    "google.subject"           = "assertion.sub"
-    "attribute.repository"     = "assertion.repository"
-    "attribute.repository_ref" = "assertion.repository + \"/\" + assertion.ref"
-  }
+  attribute_mapping = merge(
+    {
+      "google.subject"              = "assertion.sub"
+      "attribute.repository_id"     = "assertion.repository_id"
+      "attribute.repository_id_ref" = "assertion.repository_id + \"/\" + assertion.ref"
+    },
+    var.retain_legacy_github_bindings ? {
+      "attribute.repository"     = "assertion.repository"
+      "attribute.repository_ref" = "assertion.repository + \"/\" + assertion.ref"
+    } : {}
+  )
 
-  # Only tokens issued for this repository are accepted.
-  attribute_condition = "assertion.repository == \"${var.github_repository}\""
+  # Require both immutable IDs so a rename is safe and a transfer still revokes trust.
+  attribute_condition = "assertion.repository_id == \"${var.github_repository_id}\" && assertion.repository_owner_id == \"${var.github_repository_owner_id}\""
 
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"
@@ -116,18 +122,46 @@ resource "google_service_account" "planner" {
   depends_on = [google_project_service.apis]
 }
 
-# Deployer: only workflows running on the environment branch.
+# Keep the existing state addresses during the first cutover apply.
+moved {
+  from = google_service_account_iam_member.deployer_wif
+  to   = google_service_account_iam_member.deployer_wif[0]
+}
+
+moved {
+  from = google_service_account_iam_member.planner_wif
+  to   = google_service_account_iam_member.planner_wif[0]
+}
+
+# Slug-based members are used only during the first cutover apply.
 resource "google_service_account_iam_member" "deployer_wif" {
+  count = var.retain_legacy_github_bindings ? 1 : 0
+
   service_account_id = google_service_account.deployer.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository_ref/${var.github_repository}/${local.deploy_ref}"
 }
 
-# Planner: any ref of this repository (pull requests included).
 resource "google_service_account_iam_member" "planner_wif" {
+  count = var.retain_legacy_github_bindings ? 1 : 0
+
   service_account_id = google_service_account.planner.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.github_repository}"
+}
+
+# Deployer: only workflows running on the environment branch.
+resource "google_service_account_iam_member" "deployer_wif_by_id" {
+  service_account_id = google_service_account.deployer.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository_id_ref/${var.github_repository_id}/${local.deploy_ref}"
+}
+
+# Planner: any ref of this repository (pull requests included).
+resource "google_service_account_iam_member" "planner_wif_by_id" {
+  service_account_id = google_service_account.planner.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository_id/${var.github_repository_id}"
 }
 
 resource "google_project_iam_member" "deployer" {

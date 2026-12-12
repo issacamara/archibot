@@ -1,4 +1,4 @@
-project_id  = "prod-archivist"
+project_id  = "prod-archibot"
 environment = "prod"
 owner_email = "owner@example.com"
 # iap_oauth_client_id = "<id>.apps.googleusercontent.com"   # after the owner creates the OAuth client

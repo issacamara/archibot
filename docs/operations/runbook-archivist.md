@@ -1,4 +1,4 @@
-# Runbook: Archivist operations
+# Runbook: Archibot operations
 
 - Artifact ID: RUNBOOK-archivist (version recorded by PR head SHA; this file carries no approval status)
 - Issue: #23 (epic #5). Requirements: BR-012, BR-014, AC-015.
@@ -8,16 +8,16 @@ This runbook contains no secrets, e-mail addresses or account IDs. Write real va
 
 ## 0. Conventions
 
-Pick the environment once per shell session. `dev` uses project `dev-archivist`, `prod` uses `prod-archivist` (the Terraform defaults in `env/*.tfvars.example`; use your real IDs if those were taken).
+Pick the environment once per shell session. `dev` uses project `dev-archibot`, `prod` uses `prod-archibot` (the Terraform defaults in `env/*.tfvars.example`; use your real IDs if those were taken).
 
 ```sh
 export ENV=dev                       # or prod
-export P=dev-archivist               # or prod-archivist
+export P=dev-archibot               # or prod-archibot
 export REGION=europe-west1
 export SERVICE=archivist             # Cloud Run service (infra/app local.service_name)
 export JOB=archivist-ingest          # Cloud Run job (infra/app local.job_name)
 export REPO_ROOT="$(git rev-parse --show-toplevel)"   # run this line inside your clone of the repository
-export GH_REPO=issacamara/archivist  # lets `gh` work from any directory (section 3 runs outside the clone)
+export GH_REPO=issacamara/archibot  # lets `gh` work from any directory (section 3 runs outside the clone)
 export BUCKET="$P-corpus"            # corpus bucket (infra/app google_storage_bucket.corpus)
 export REPO="$REGION-docker.pkg.dev/$P/archivist/archivist"   # image repository (deploy-dev.yml)
 ```
@@ -30,7 +30,7 @@ Run `gcloud auth login` and `gcloud auth application-default login` with the own
 
 Agents never perform these (SAD, Prerequisites the owner performs).
 
-1. **GCP projects and billing.** Create `dev-archivist` and `prod-archivist` (or available IDs) and link a billing account to each. Find the billing account ID with `gcloud billing accounts list`. The budget currency (default `EUR`) must equal the billing account currency, or the budget is refused. Your account needs to administer the projects and the billing account.
+1. **GCP projects and billing.** Create `dev-archibot` and `prod-archibot` (or available IDs) and link a billing account to each. Find the billing account ID with `gcloud billing accounts list`. The budget currency (default `EUR`) must equal the billing account currency, or the budget is refused. Your account needs to administer the projects and the billing account.
 2. **Enable the APIs bootstrap itself depends on** (safe to repeat; bootstrap enables the full list afterwards):
    ```sh
    gcloud services enable cloudresourcemanager.googleapis.com serviceusage.googleapis.com \
@@ -59,7 +59,7 @@ terraform apply -var-file=env/$ENV.tfvars
 terraform output
 ```
 
-`terraform output` prints `workload_identity_provider`, `deployer_service_account_email`, `planner_service_account_email` and `state_bucket` (`<project>-tfstate`). Expected resources: state bucket, Workload Identity pool and GitHub provider limited to `issacamara/archivist`, `deployer` (federates only from `refs/heads/development` for `dev`, `refs/heads/main` for `prod`) and `planner` service accounts, the custom role `archivistPlannerExtra`, the APIs, and the monthly budget (5 EUR, alerts at 50, 90, 100 percent actual and 100 percent forecast, sent to billing admins).
+`terraform output` prints `workload_identity_provider`, `deployer_service_account_email`, `planner_service_account_email` and `state_bucket` (`<project>-tfstate`). Expected resources: state bucket, Workload Identity pool and GitHub provider restricted to Archibot's repository and owner IDs, `deployer` (federates only from `refs/heads/development` for `dev`, `refs/heads/main` for `prod`) and `planner` service accounts, the custom role `archivistPlannerExtra`, the APIs, and the monthly budget (5 EUR, alerts at 50, 90, 100 percent actual and 100 percent forecast, sent to billing admins).
 
 **If you applied bootstrap before `archivistPlannerExtra` existed**, re-apply it for each environment (`terraform apply -var-file=env/$ENV.tfvars`); until then the plan job fails at refresh with permission errors.
 
@@ -100,7 +100,7 @@ gh variable set DEV_IAP_OAUTH_CLIENT_ID --body "<id>.apps.googleusercontent.com"
 gh variable set DEV_SECRETS_READY       --body "true"
 ```
 
-Optional `DEV_TF_EXTRA_VARS` is a JSON object of other non-secret `infra/app` variables such as `ask_daily_limit`, `ask_min_score` and `ask_top_k` (same for `<ENV>_TF_EXTRA_VARS` in the plan workflow); `region` is not read from it: both deploy workflows pass their own `REGION` value to Terraform so the two cannot diverge. **When dev uses `prod_deployer_email`, put it here** (`{"prod_deployer_email":"deployer@prod-archivist.iam.gserviceaccount.com"}`), otherwise the next CI apply removes the prod read binding. Behaviour when variables are missing (`deploy-dev.yml`, step "Check configuration"): `DEV_GCP_WIF_PROVIDER`, `DEV_GCP_DEPLOYER_SA`, `DEV_GCP_PROJECT_ID` or `DEV_OWNER_EMAIL` unset makes the run end with a "Deploy dev skipped" warning and nothing is applied; `DEV_SECRETS_READY` not `true` or `DEV_IAP_OAUTH_CLIENT_ID` unset makes it apply Terraform only ("apply only" warning).
+Optional `DEV_TF_EXTRA_VARS` is a JSON object of other non-secret `infra/app` variables such as `ask_daily_limit`, `ask_min_score` and `ask_top_k` (same for `<ENV>_TF_EXTRA_VARS` in the plan workflow); `region` is not read from it: both deploy workflows pass their own `REGION` value to Terraform so the two cannot diverge. **When dev uses `prod_deployer_email`, put it here** (`{"prod_deployer_email":"deployer@prod-archibot.iam.gserviceaccount.com"}`), otherwise the next CI apply removes the prod read binding. Behaviour when variables are missing (`deploy-dev.yml`, step "Check configuration"): `DEV_GCP_WIF_PROVIDER`, `DEV_GCP_DEPLOYER_SA`, `DEV_GCP_PROJECT_ID` or `DEV_OWNER_EMAIL` unset makes the run end with a "Deploy dev skipped" warning and nothing is applied; `DEV_SECRETS_READY` not `true` or `DEV_IAP_OAUTH_CLIENT_ID` unset makes it apply Terraform only ("apply only" warning).
 
 ## 4. First deploy (staged: `secrets_ready`)
 
@@ -183,7 +183,7 @@ gcloud iap web get-iam-policy --resource-type=cloud-run --service="$SERVICE" --r
 - **Unauthenticated:** a 3xx redirect whose location is on `accounts.google.com`, never a 2xx.
 - **Run invoker:** the `get-iam-policy` output lists `roles/run.invoker` for `serviceAccount:service-<PROJECT_NUMBER>@gcp-sa-iap.iam.gserviceaccount.com` only, and no `allUsers`.
 - **IAP accessors:** `roles/iap.httpsResourceAccessor` for the owner user and the `deployer` service account only.
-- **Owner allowed:** open `$URL` in a browser signed in as the owner; expect the Archivist page. `$URL/health` shows `status` and `index_version` once an index is loaded.
+- **Owner allowed:** open `$URL` in a browser signed in as the owner; expect the Archibot page. `$URL/health` shows `status` and `index_version` once an index is loaded.
 - **Second Google account refused:** open `$URL` in a private window signed in as a different Google account; expect the IAP access-denied page, not the app. Record performer, time and revision.
 - **No drift:** `cd "$REPO_ROOT/infra/app" && terraform init -backend-config=env/$ENV.backend.hcl && terraform plan -detailed-exitcode -var-file=env/$ENV.tfvars` exits 0.
 

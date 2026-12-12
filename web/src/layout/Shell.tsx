@@ -22,7 +22,7 @@ export function Shell({ screens }: { screens: Record<Path, ReactNode> }) {
   }, [dark]);
 
   useEffect(() => {
-    document.title = `${TITLES[path]} - Archivist`;
+    document.title = `${TITLES[path]} - Archibot`;
     if (first.current) first.current = false;
     else main.current?.focus();
   }, [path]);
@@ -52,7 +52,7 @@ export function Shell({ screens }: { screens: Record<Path, ReactNode> }) {
             <span className="logo" aria-hidden="true">
               <IconBook />
             </span>
-            Archivist
+            Archibot
           </div>
           <nav aria-label="Main">
             {link("/", <IconSearch />)}

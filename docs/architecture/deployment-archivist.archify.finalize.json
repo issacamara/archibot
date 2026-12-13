@@ -5,16 +5,16 @@
   "status": "pass",
   "type": "architecture",
   "quality": "showcase",
-  "startedAt": "2026-12-01T08:00:09.001Z",
+  "startedAt": "2026-12-12T23:53:30.366Z",
   "specification": {
-    "path": "/Users/issacamara/Developer/archivist-arch/docs/architecture/deployment-archivist.archify.json",
-    "sha256": "5f9d0426dacccee3b2d44aaf610a2a40a947850b6dc01d70749be6d508e2d34a",
-    "bytes": 10299
+    "path": "/Users/issacamara/.codex/worktrees/issue-72/archivist/docs/architecture/deployment-archivist.archify.json",
+    "sha256": "9ce11aa9a0a388a8f983d37f0053629dee93f7c2b59e2ecbd59c7040b65e2df4",
+    "bytes": 10295
   },
   "artifact": {
-    "path": "/Users/issacamara/Developer/archivist-arch/docs/architecture/deployment-archivist.archify.html",
-    "sha256": "2df8fade6640257f5327456cd7a1d2a0071871f6f31507677031e56fb64ffd7d",
-    "bytes": 791677
+    "path": "/Users/issacamara/.codex/worktrees/issue-72/archivist/docs/architecture/deployment-archivist.archify.html",
+    "sha256": "6937d0aeaac6515c28911a622a4d654b4a0d6706713d6fdda0b0b68349461678",
+    "bytes": 791595
   },
   "stages": {
     "validate": {
@@ -27,8 +27,8 @@
         "/Users/issacamara/.codex/skills/archify/bin/archify.mjs",
         "deliver",
         "architecture",
-        "/Users/issacamara/Developer/archivist-arch/docs/architecture/deployment-archivist.archify.json",
-        "/Users/issacamara/Developer/archivist-arch/docs/architecture/deployment-archivist.archify.html",
+        "/Users/issacamara/.codex/worktrees/issue-72/archivist/docs/architecture/deployment-archivist.archify.json",
+        "/Users/issacamara/.codex/worktrees/issue-72/archivist/docs/architecture/deployment-archivist.archify.html",
         "--quality",
         "showcase",
         "--json"
@@ -38,8 +38,8 @@
         "ok": true,
         "command": "validate",
         "specification": {
-          "sha256": "5f9d0426dacccee3b2d44aaf610a2a40a947850b6dc01d70749be6d508e2d34a",
-          "bytes": 10299
+          "sha256": "9ce11aa9a0a388a8f983d37f0053629dee93f7c2b59e2ecbd59c7040b65e2df4",
+          "bytes": 10295
         },
         "validation": {
           "checksPassed": 9,
@@ -54,33 +54,33 @@
     "deliver": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 419,
+      "durationMs": 704,
       "command": [
         "/opt/homebrew/Cellar/node/26.8.1/bin/node",
         "/Users/issacamara/.codex/skills/archify/bin/archify.mjs",
         "deliver",
         "architecture",
-        "/Users/issacamara/Developer/archivist-arch/docs/architecture/deployment-archivist.archify.json",
-        "/Users/issacamara/Developer/archivist-arch/docs/architecture/deployment-archivist.archify.html",
+        "/Users/issacamara/.codex/worktrees/issue-72/archivist/docs/architecture/deployment-archivist.archify.json",
+        "/Users/issacamara/.codex/worktrees/issue-72/archivist/docs/architecture/deployment-archivist.archify.html",
         "--quality",
         "showcase",
         "--json"
       ],
       "receipt": {
         "schemaVersion": 1,
-        "receiptId": "9dd9a13b-2e6f-4da8-9548-6f8f5ed73dbd",
+        "receiptId": "605a4b34-fada-494c-8f9f-9a342728f4f3",
         "ok": true,
         "command": "deliver",
         "type": "architecture",
-        "input": "/Users/issacamara/Developer/archivist-arch/docs/architecture/deployment-archivist.archify.json",
-        "output": "/Users/issacamara/Developer/archivist-arch/docs/architecture/deployment-archivist.archify.html",
+        "input": "/Users/issacamara/.codex/worktrees/issue-72/archivist/docs/architecture/deployment-archivist.archify.json",
+        "output": "/Users/issacamara/.codex/worktrees/issue-72/archivist/docs/architecture/deployment-archivist.archify.html",
         "specification": {
-          "sha256": "5f9d0426dacccee3b2d44aaf610a2a40a947850b6dc01d70749be6d508e2d34a",
-          "bytes": 10299
+          "sha256": "9ce11aa9a0a388a8f983d37f0053629dee93f7c2b59e2ecbd59c7040b65e2df4",
+          "bytes": 10295
         },
         "artifact": {
-          "sha256": "2df8fade6640257f5327456cd7a1d2a0071871f6f31507677031e56fb64ffd7d",
-          "bytes": 791677
+          "sha256": "6937d0aeaac6515c28911a622a4d654b4a0d6706713d6fdda0b0b68349461678",
+          "bytes": 791595
         },
         "validation": {
           "checksPassed": 9,
@@ -106,20 +106,20 @@
     "check": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 158,
+      "durationMs": 349,
       "command": [
         "/opt/homebrew/Cellar/node/26.8.1/bin/node",
         "/Users/issacamara/.codex/skills/archify/bin/archify.mjs",
         "check",
-        "/Users/issacamara/Developer/archivist-arch/docs/architecture/deployment-archivist.archify.html",
+        "/Users/issacamara/.codex/worktrees/issue-72/archivist/docs/architecture/deployment-archivist.archify.html",
         "--require-provenance"
       ],
       "receipt": {
         "ok": true,
-        "file": "/Users/issacamara/Developer/archivist-arch/docs/architecture/deployment-archivist.archify.html",
+        "file": "/Users/issacamara/.codex/worktrees/issue-72/archivist/docs/architecture/deployment-archivist.archify.html",
         "artifact": {
-          "sha256": "2df8fade6640257f5327456cd7a1d2a0071871f6f31507677031e56fb64ffd7d",
-          "bytes": 791677
+          "sha256": "6937d0aeaac6515c28911a622a4d654b4a0d6706713d6fdda0b0b68349461678",
+          "bytes": 791595
         },
         "checks": [
           {
@@ -268,18 +268,18 @@
           "issues": []
         },
         "provenance": "current",
-        "deliveryReceiptId": "9dd9a13b-2e6f-4da8-9548-6f8f5ed73dbd"
+        "deliveryReceiptId": "605a4b34-fada-494c-8f9f-9a342728f4f3"
       }
     },
     "browser-check": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 2716,
+      "durationMs": 3335,
       "command": [
         "/opt/homebrew/Cellar/node/26.8.1/bin/node",
         "/Users/issacamara/.codex/skills/archify/bin/archify.mjs",
         "browser-check",
-        "/Users/issacamara/Developer/archivist-arch/docs/architecture/deployment-archivist.archify.html",
+        "/Users/issacamara/.codex/worktrees/issue-72/archivist/docs/architecture/deployment-archivist.archify.html",
         "--json",
         "--require-provenance"
       ],
@@ -292,11 +292,11 @@
         "status": "pass",
         "visualReview": "not-requested",
         "provenance": "current",
-        "deliveryReceiptId": "9dd9a13b-2e6f-4da8-9548-6f8f5ed73dbd",
+        "deliveryReceiptId": "605a4b34-fada-494c-8f9f-9a342728f4f3",
         "artifact": {
-          "path": "/Users/issacamara/Developer/archivist-arch/docs/architecture/deployment-archivist.archify.html",
-          "sha256": "2df8fade6640257f5327456cd7a1d2a0071871f6f31507677031e56fb64ffd7d",
-          "bytes": 791677
+          "path": "/Users/issacamara/.codex/worktrees/issue-72/archivist/docs/architecture/deployment-archivist.archify.html",
+          "sha256": "6937d0aeaac6515c28911a622a4d654b4a0d6706713d6fdda0b0b68349461678",
+          "bytes": 791595
         },
         "state": {
           "detail": "read",
@@ -1009,23 +1009,23 @@
   },
   "diagnostics": [],
   "evidence": {
-    "receipt": "/Users/issacamara/Developer/archivist-arch/docs/architecture/deployment-archivist.archify.finalize.json",
-    "summaryReceipt": "/Users/issacamara/Developer/archivist-arch/docs/architecture/deployment-archivist.archify.finalize-summary.json",
-    "browserCheckReceipt": "/Users/issacamara/Developer/archivist-arch/docs/architecture/deployment-archivist.archify.browser-check.json"
+    "receipt": "/Users/issacamara/.codex/worktrees/issue-72/archivist/docs/architecture/deployment-archivist.archify.finalize.json",
+    "summaryReceipt": "/Users/issacamara/.codex/worktrees/issue-72/archivist/docs/architecture/deployment-archivist.archify.finalize-summary.json",
+    "browserCheckReceipt": "/Users/issacamara/.codex/worktrees/issue-72/archivist/docs/architecture/deployment-archivist.archify.browser-check.json"
   },
   "visualReview": "not-requested",
-  "finishedAt": "2026-12-01T08:00:12.466Z",
-  "durationMs": 3466,
+  "finishedAt": "2026-12-12T23:53:35.119Z",
+  "durationMs": 4753,
   "update": {
     "status": "update_available",
     "installedVersion": "3.0.1",
-    "availableVersion": "3.3.3",
-    "releaseNotes": "https://github.com/tt-a1i/archify/releases/tag/v3.3.3",
+    "availableVersion": "3.3.5",
+    "releaseNotes": "https://github.com/tt-a1i/archify/releases/tag/v3.3.5",
     "severity": "normal",
-    "checkedAt": "2026-12-01T07:02:12.930Z",
+    "checkedAt": "2026-12-12T23:35:40.085Z",
     "source": "cache",
     "noticeRequired": true,
-    "noticeText": "Archify update: 3.0.1 → 3.3.3. A previous check at 2026-12-01T07:02:12.930Z found a newer release. Release notes: https://github.com/tt-a1i/archify/releases/tag/v3.3.3. The installed Skill has not changed; ask to snooze or ignore this reminder.",
-    "eventKey": "archify@sha256:2a03c40b9038e40108b92afa551c4934e5dd395aa27f0556d01223eb367ba4c3"
+    "noticeText": "Archify update: 3.0.1 → 3.3.5. A previous check at 2026-12-12T23:35:40.085Z found a newer release. Release notes: https://github.com/tt-a1i/archify/releases/tag/v3.3.5. The installed Skill has not changed; ask to snooze or ignore this reminder.",
+    "eventKey": "archify@sha256:9bd02384334090925b39bd08475b08853969c123bd8d120e85eefcc11c903277"
   }
 }

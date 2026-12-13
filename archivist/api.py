@@ -183,7 +183,7 @@ def _guard(request: Request, settings: Settings) -> JSONResponse | None:
     principal = _principal(request)
     if not principal or principal not in settings.allowed_principals:
         return _envelope(
-            403, "forbidden", "This account is not allowed to use Archivist."
+            403, "forbidden", "This account is not allowed to use Archibot."
         )
     if request.method in MUTATING:
         origin = request.headers.get("origin")
@@ -256,7 +256,7 @@ def create_app(
 
     app = FastAPI(
         lifespan=lifespan,
-        title="Archivist API",
+        title="Archibot API",
         version="1.0.0",
         docs_url=None,
         redoc_url=None,

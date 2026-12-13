@@ -1,0 +1,44 @@
+name: Verify deployer identity
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: GCP environment to authenticate to
+        required: true
+        type: choice
+        options:
+          - dev
+          - prod
+
+permissions: {}
+
+jobs:
+  verify:
+    if: >-
+      (inputs.environment == 'dev' && github.ref == 'refs/heads/development') ||
+      (inputs.environment == 'prod' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.environment }}
+    permissions:
+      id-token: write
+    env:
+      WIF_PROVIDER: ${{ vars[format('{0}_GCP_WIF_PROVIDER', inputs.environment == 'dev' && 'DEV' || 'PROD')] }}
+      DEPLOYER_SA: ${{ vars[format('{0}_GCP_DEPLOYER_SA', inputs.environment == 'dev' && 'DEV' || 'PROD')] }}
+    steps:
+      - name: Require environment configuration
+        run: |
+          if [[ -z "$WIF_PROVIDER" || -z "$DEPLOYER_SA" ]]; then
+            echo "::error::Set the selected environment's WIF provider and deployer service account."
+            exit 1
+          fi
+
+      - name: Exchange GitHub identity and impersonate the deployer
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOYER_SA }}
+          token_format: access_token
+          create_credentials_file: false
+          export_environment_variables: false

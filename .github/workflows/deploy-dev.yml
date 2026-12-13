@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: dev
-    # The only job in this repository that federates to the dev project as the deployer SA.
+    # This job federates to the dev project as the deployer SA.
     permissions:
       contents: read
       id-token: write

@@ -1,1 +1,1 @@
-"""Archivist: grounded DAMA-DMBOK2 study assistant."""
+"""Archibot: grounded DAMA-DMBOK2 study assistant."""

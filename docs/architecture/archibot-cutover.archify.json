@@ -1,0 +1,192 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Archibot repository cutover",
+    "quality_profile": "showcase",
+    "output": "docs/architecture/archibot-cutover.archify.html",
+    "repository": {
+      "url": "https://github.com/issacamara/archivist.git",
+      "provider": "github",
+      "revision": "7356639fff74ea787588d271a2f861db01c2e85d"
+    }
+  },
+  "lanes": [
+    {
+      "id": "cutover",
+      "label": "Proposed cutover"
+    },
+    {
+      "id": "project",
+      "label": "Local and cloud names"
+    }
+  ],
+  "mainPath": [
+    "preflight",
+    "add",
+    "remove",
+    "check-old",
+    "rename",
+    "check-new",
+    "finish"
+  ],
+  "nodes": [
+    {
+      "id": "preflight",
+      "label": "Verify IDs and state",
+      "sublabel": "Worktrees and destination",
+      "type": "security",
+      "lane": "cutover",
+      "col": 0,
+      "width": 156,
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 46,
+          "end_line": 66,
+          "label": "Current configuration"
+        }
+      ]
+    },
+    {
+      "id": "add",
+      "label": "Apply ID-based trust",
+      "sublabel": "Keep old bindings",
+      "type": "cloud",
+      "lane": "cutover",
+      "col": 1,
+      "width": 156,
+      "sources": [
+        {
+          "path": "infra/bootstrap/main.tf",
+          "line": 83,
+          "end_line": 101,
+          "label": "Current configuration"
+        }
+      ]
+    },
+    {
+      "id": "remove",
+      "label": "Remove slug bindings",
+      "sublabel": "Keep ID bindings",
+      "type": "cloud",
+      "lane": "cutover",
+      "col": 2,
+      "width": 156,
+      "sources": [
+        {
+          "path": "infra/bootstrap/main.tf",
+          "line": 119,
+          "end_line": 130,
+          "label": "Current configuration"
+        }
+      ]
+    },
+    {
+      "id": "check-old",
+      "label": "Verify Actions auth",
+      "sublabel": "Original slug",
+      "type": "security",
+      "lane": "cutover",
+      "col": 3,
+      "width": 156,
+      "sources": [
+        {
+          "path": ".github/workflows/terraform-plan.yml",
+          "line": 49,
+          "end_line": 63,
+          "label": "Current configuration"
+        }
+      ]
+    },
+    {
+      "id": "rename",
+      "label": "Rename repository",
+      "sublabel": "issacamara/archibot",
+      "type": "external",
+      "lane": "cutover",
+      "col": 4,
+      "width": 156,
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 46,
+          "end_line": 48,
+          "label": "Existing slug"
+        }
+      ]
+    },
+    {
+      "id": "check-new",
+      "label": "Verify Actions auth",
+      "sublabel": "New slug",
+      "type": "security",
+      "lane": "cutover",
+      "col": 5,
+      "width": 156,
+      "sources": [
+        {
+          "path": ".github/workflows/terraform-plan.yml",
+          "line": 49,
+          "end_line": 63,
+          "label": "Current configuration"
+        }
+      ]
+    },
+    {
+      "id": "finish",
+      "label": "Update project names",
+      "sublabel": "Checkout, origin, GCP",
+      "type": "backend",
+      "lane": "project",
+      "col": 5,
+      "width": 156,
+      "sources": [
+        {
+          "path": "infra/bootstrap/main.tf",
+          "line": 49,
+          "end_line": 56,
+          "label": "Existing state bucket"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "step-1",
+      "from": "preflight",
+      "to": "add",
+      "variant": "default"
+    },
+    {
+      "id": "step-2",
+      "from": "add",
+      "to": "remove",
+      "variant": "default"
+    },
+    {
+      "id": "step-3",
+      "from": "remove",
+      "to": "check-old",
+      "variant": "default"
+    },
+    {
+      "id": "step-4",
+      "from": "check-old",
+      "to": "rename",
+      "variant": "default"
+    },
+    {
+      "id": "step-5",
+      "from": "rename",
+      "to": "check-new",
+      "variant": "default"
+    },
+    {
+      "id": "step-6",
+      "from": "check-new",
+      "to": "finish",
+      "variant": "default"
+    }
+  ]
+}

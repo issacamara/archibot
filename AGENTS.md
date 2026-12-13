@@ -27,6 +27,8 @@ Follow the included operating guide's skill-selection and execution procedure. R
 
 ## Delivery rules
 
+Archivist is a single-author project. The repository owner, `issacamara`, is the sole human approver. Record the owner's decisions from chat against the exact artifact commit or PR head. GitHub branch protection applies independently. If it requires a review the owner cannot submit on their own PR, ask the owner how to resolve the repository setting.
+
 Human gates cover intake, business, UX/UI, architecture, merge and production promotion. The approved intake-only PR may merge without a separate human merge decision as described in the operating guide. Record actual decisions in GitHub against the exact artifact commit or PR head and check conditions before proceeding. A stale approval requires a new decision. QA recommends the quality outcome before the human merge gate.
 
 Orchestration creates one branch from remote development per epic. A small `lane:fast` issue that meets the operating guide's fast-lane conditions skips the epic and targets development directly with one exact-head approval. Confirm every merge decision with `scripts/check_gate.py` before merging. Implement each issue in a dedicated detached worktree and use a temporary remote branch for its PR into the epic. Retain the worktree and PR while blocked, then repeat checks, QA and approval before retrying. After GitHub confirms the merge, safely remove the clean worktree and temporary branch under the operating guide. Link requirements, issues, PRs, CI, deployment and defects.

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "c30fe062-84a9-48cf-aedb-a026ee88c8dc",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "/Users/issacamara/.codex/worktrees/issue-72-architecture/archivist/docs/architecture/archibot-cutover.archify.json",
+  "output": "/Users/issacamara/.codex/worktrees/issue-72-architecture/archivist/docs/architecture/archibot-cutover.archify.html",
+  "specification": {
+    "sha256": "18ea769bed0f2844002e6de2253c1027de78aaafe16c502095451de549f10a01",
+    "bytes": 4037
+  },
+  "artifact": {
+    "sha256": "2a723265f9231719c3ed5d168740bb6ad84fdc8cdc62a6d357d2d8e770252536",
+    "bytes": 752694
+  }
+}

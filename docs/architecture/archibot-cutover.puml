@@ -1,0 +1,15 @@
+@startuml
+title Archibot repository cutover
+start
+:Verify IDs, state and worktrees;
+:Owner applies ID-based trust
+alongside existing bindings;
+:Owner removes slug-based bindings;
+:Verify fresh Actions authentication
+before renaming;
+:Rename GitHub repository;
+:Verify fresh Actions authentication
+after renaming;
+:Update checkout, origin and display names;
+stop
+@enduml

@@ -207,6 +207,9 @@ jobs:
             terraform -chdir="$dir" validate
             tflint --chdir "$dir"
           done
+      - name: Terraform bootstrap identity tests
+        run: terraform -chdir=infra/bootstrap test
+
       - name: Variable boundary tests (offline, mock providers)
         if: hashFiles('infra/app/tests/*.tftest.hcl') != ''
         run: |

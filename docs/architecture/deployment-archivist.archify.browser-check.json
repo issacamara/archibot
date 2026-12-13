@@ -6,11 +6,11 @@
   "status": "pass",
   "visualReview": "not-requested",
   "provenance": "current",
-  "deliveryReceiptId": "9dd9a13b-2e6f-4da8-9548-6f8f5ed73dbd",
+  "deliveryReceiptId": "605a4b34-fada-494c-8f9f-9a342728f4f3",
   "artifact": {
-    "path": "/Users/issacamara/Developer/archivist-arch/docs/architecture/deployment-archivist.archify.html",
-    "sha256": "2df8fade6640257f5327456cd7a1d2a0071871f6f31507677031e56fb64ffd7d",
-    "bytes": 791677
+    "path": "/Users/issacamara/.codex/worktrees/issue-72/archivist/docs/architecture/deployment-archivist.archify.html",
+    "sha256": "6937d0aeaac6515c28911a622a4d654b4a0d6706713d6fdda0b0b68349461678",
+    "bytes": 791595
   },
   "state": {
     "detail": "read",

@@ -1,7 +1,7 @@
 @startuml deployment-archivist
 title Archivist deployment on GCP with Terraform (ADR-004, ADR-005, ADR-006, ADR-007)
 actor Owner
-node "GitHub issacamara/archivist" as GH {
+node "GitHub issacamara/archibot" as GH {
   artifact "PR checks: lint, typecheck, test,\nbuild, security, terraform, plan" as CI
   artifact "deploy-dev.yml\n(push to development)" as DD
   artifact "deploy-prod.yml\n(push to main)" as DP
@@ -10,7 +10,7 @@ cloud "Google AI Studio project (no billing)" as AIS {
   component "Gemini API key\n(free tier, Generative Language API only)" as KEY
 }
 cloud "Gemini API (free tier)\nprimary, fallback, embeddings" as GAPI
-cloud "GCP project dev-archivist (europe-west1)" as DEV {
+cloud "GCP project dev-archibot (europe-west1)" as DEV {
   component "WIF provider + deployer SA\n(ref development) + planner SA" as DWIF
   storage "tfstate bucket\n(versioned, GCS lock)" as DST
   artifact "Artifact Registry\nimage sha-<commit> (API + React build)" as DAR
@@ -22,7 +22,7 @@ cloud "GCP project dev-archivist (europe-west1)" as DEV {
   component "Secret Manager\ngemini-api-key, iap-oauth-client-secret" as DSM
   component "Budget alert 5 EUR/month" as DBUD
 }
-cloud "GCP project prod-archivist (europe-west1)" as PROD {
+cloud "GCP project prod-archibot (europe-west1)" as PROD {
   component "WIF provider + deployer SA\n(ref main) + planner SA" as PWIF
   storage "tfstate bucket\n(versioned, GCS lock)" as PST
   artifact "Artifact Registry\nsame digest" as PAR

@@ -1,10 +1,10 @@
-# Archivist
+# Archibot
 
-Archivist project generated from the software factory template
+Canonical GitHub repository: [issacamara/archibot](https://github.com/issacamara/archibot).
 
 ## Project status
 
-Archivist is a grounded DAMA-DMBOK2 study assistant: a single FastAPI service that answers from one book (ingested from a PDF into an in-memory index), cites chapter, section and printed page, and keeps saved entries in Firestore, behind IAP, on Cloud Run (ADR-001 to ADR-007). The code, Terraform and delivery workflows are implemented on the `epic/5` branch (epic #5, PR #46 into `development`) and are not yet promoted: nothing is deployed until the owner completes the live run (#24). The selected deployment target is **gcp** for both development and production. The repository is **public**.
+Archibot is a grounded DAMA-DMBOK2 study assistant: a single FastAPI service that answers from one book (ingested from a PDF into an in-memory index), cites chapter, section and printed page, and keeps saved entries in Firestore, behind IAP, on Cloud Run (ADR-001 to ADR-007). The code, Terraform and delivery workflows are implemented on the `epic/5` branch (epic #5, PR #46 into `development`) and are not yet promoted: nothing is deployed until the owner completes the live run (#24). The selected deployment target is **gcp** for both development and production. The repository is **public**.
 
 ## Factory source
 
@@ -45,14 +45,14 @@ Ingest (the only PDF under `source/` of the corpus bucket, or choose one with `-
 
 ## Bootstrap infrastructure (owner apply steps)
 
-`infra/bootstrap` creates, once per GCP project, the Terraform state bucket (`<project>-tfstate`), the GitHub OIDC Workload Identity provider (restricted to `issacamara/archivist`), the `deployer` and `planner` service accounts, the required APIs and the monthly budget alert (5 EUR, alerts at 50, 90 and 100 percent actual and 100 percent forecast). Agents never apply it; the owner does, with their own credentials (ADR-005).
+`infra/bootstrap` creates, once per GCP project, the Terraform state bucket (`<project>-tfstate`), the GitHub OIDC Workload Identity provider (restricted to the numeric IDs of the Archibot repository and its owner), the `deployer` and `planner` service accounts, the required APIs and the monthly budget alert (5 EUR, alerts at 50, 90 and 100 percent actual and 100 percent forecast). Agents never apply it; the owner does, with their own credentials (ADR-005).
 
 Prerequisites: the project exists with billing linked, and your account can administer the project and the billing account. The budget currency must equal the billing account currency.
 
 ```sh
 gcloud auth application-default login
 cd infra/bootstrap
-cp env/dev.tfvars.example env/dev.tfvars   # set billing_account_id; use prod.tfvars.example for prod
+cp env/dev.tfvars.example env/dev.tfvars   # set billing_account_id and verify the GitHub IDs; use prod.tfvars.example for prod
 terraform init
 terraform plan  -var-file=env/dev.tfvars
 terraform apply -var-file=env/dev.tfvars
@@ -62,6 +62,14 @@ terraform output
 `env/*.tfvars` is for local use only; keep real values out of Git. Use one working directory (or `-state=<file>`) per environment because the first apply keeps state locally. To move that state into the new bucket afterwards, add `terraform { backend "gcs" { bucket = "<project>-tfstate" prefix = "bootstrap" } }` in a local override file and run `terraform init -migrate-state`.
 
 The `planner` gets `roles/viewer` plus the project custom role `archivistPlannerExtra` with exactly `storage.buckets.get`, `storage.buckets.getIamPolicy`, `iap.web.getIamPolicy` and `iap.webServices.getIamPolicy`, which `terraform plan` needs to refresh the corpus bucket, its IAM members and the IAP web Cloud Run IAM members in `infra/app` and which `roles/viewer` lacks. It has no secret, object-write or editor access. **Owners who applied bootstrap before this role existed must re-apply `infra/bootstrap` for each environment** (`terraform apply -var-file=env/<env>.tfvars`); until then the plan job fails at refresh with permission errors.
+
+### Migrate an existing slug-based identity provider
+
+Use the existing bootstrap state and environment tfvars. Verify the repository and owner IDs against GitHub and add the two numeric inputs from the matching example to the existing tfvars. Keep the original `github_repository` value for the first plan. Run these steps in the bootstrap directory with owner credentials:
+
+1. Save a plan with `terraform plan -var-file=env/dev.tfvars -var='retain_legacy_github_bindings=true' -out=identity-add.tfplan`. Review that it updates the provider and adds the two ID-based members while preserving the existing IAM grants. Apply that reviewed plan only with `terraform apply identity-add.tfplan`.
+2. After propagation, confirm the new members and the provider mappings are visible. Save a second plan with `terraform plan -var-file=env/dev.tfvars -var='retain_legacy_github_bindings=false' -out=identity-prune.tfplan`. Verify that this plan removes only the two legacy members and slug mappings, then apply it with `terraform apply identity-prune.tfplan`. Keep both plans and state backups private.
+3. Before and after the rename, verify a new same-repository Terraform Plan run and deployer authentication. Once `verify-deployer-identity.yml` is on the default branch, dispatch **Verify deployer identity** with `dev` on `development` or `prod` on `main`. Require an executed and successful auth job. If the manual workflow is unavailable during initial development delivery, use the authentication step of a separately authorized normal development deployment as evidence. Apply the same two-stage migration to production only if it already has bootstrap state, substituting `env/prod.tfvars`. A first bootstrap uses only ID-based grants.
 
 Outputs for `infra/app` and the workflows: `workload_identity_provider`, `deployer_service_account_email`, `planner_service_account_email`, `state_bucket`. The deployer is not granted `roles/iam.serviceAccountUser` project-wide; `infra/app` grants it on the service accounts it creates.
 
@@ -128,9 +136,9 @@ After applying `infra/bootstrap` for an environment, the owner sets these reposi
 | --- | --- |
 | `<ENV>_GCP_WIF_PROVIDER` | bootstrap output `workload_identity_provider` |
 | `<ENV>_GCP_PLANNER_SA` | bootstrap output `planner_service_account_email` |
-| `<ENV>_GCP_PROJECT_ID` | the project id, for example `dev-archivist` |
+| `<ENV>_GCP_PROJECT_ID` | the project id, for example `dev-archibot` |
 | `<ENV>_OWNER_EMAIL` | the `owner_email` used for the apply |
-| `<ENV>_TF_EXTRA_VARS` (optional) | JSON object of other non-secret `infra/app` variables you set in the real tfvars (for example `{"prod_deployer_email":"deployer@prod-archivist.iam.gserviceaccount.com"}`), so the plan matches the applied state |
+| `<ENV>_TF_EXTRA_VARS` (optional) | JSON object of other non-secret `infra/app` variables you set in the real tfvars (for example `{"prod_deployer_email":"deployer@prod-archibot.iam.gserviceaccount.com"}`), so the plan matches the applied state |
 
 If a required variable is missing the job ends with a `SKIPPED` warning annotation and the sticky comment says so; no plan is claimed. The planner has no Secret Manager access, so speculative plans never read Secret Manager data: `secrets_ready` is forced to `false` and `iap_oauth_client_id` to empty (these keys in `TF_EXTRA_VARS` are overridden). Once `secrets_ready` is true in the applied state, the plan therefore shows two standing changes (`GEMINI_API_KEY` removed from both the Cloud Run service and the ingest job), and `google_iap_settings.app` is listed as secrets-gated rather than counted as a destroy; the apply plan in the deploy workflow keeps all three. The IAP OAuth client secret remains in state (T12, accepted). `infra/bootstrap` is applied by the owner and is not planned in CI. The plan logic lives in `.github/scripts/terraform-plan.sh` and is tested offline with a fake terraform in `tests/test_terraform_plan_script.py`; the comment body redacts secrets and emails and neutralises code fences and `@` mentions.
 

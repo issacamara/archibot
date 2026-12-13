@@ -1,5 +1,5 @@
 variable "project_id" {
-  description = "GCP project ID of this environment (dev-archivist or prod-archivist)."
+  description = "GCP project ID of this environment (dev-archibot or prod-archibot)."
   type        = string
 }
 

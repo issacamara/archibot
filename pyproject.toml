@@ -1,5 +1,5 @@
 [project]
-name = "archivist"
+name = "archibot"
 version = "0.1.0"
 description = "Grounded DAMA-DMBOK2 study assistant"
 requires-python = ">=3.12,<3.13"

@@ -7,7 +7,7 @@
 - Status: Accepted
 - Decided by owner in chat, 2026-12-01 (relayed to the architect): printed page labels; edition named at upload; remaining choices proposed by the architect and accepted with the architecture gate
 - Architecture gate: the human decision on the PR head, recorded on the architecture PR, applies to the whole set
-- Related: [SAD](../sad-archivist.md), BRD PR #2, UX PR #3, architecture PR #4, BR-001 to BR-005, BR-007, BR-013, BR-014, ADR-007
+- Related: [SAD](../sad-archibot.md), BRD PR #2, UX PR #3, architecture PR #4, BR-001 to BR-005, BR-007, BR-013, BR-014, ADR-007
 
 ## Context
 

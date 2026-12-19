@@ -7,13 +7,13 @@
 - Status: Accepted
 - Decided by owner in chat, 2026-12-01 (relayed to the architect): free Gemini API for primary and fallback models and embeddings, EEA paid-only clause risk accepted
 - Architecture gate: the human decision on the PR head, recorded on the architecture PR, applies to the whole set
-- Related: [SAD](../sad-archivist.md), BRD PR #2, UX PR #3, architecture PR #4, BR-002, BR-011, BR-012, ADR-002
+- Related: [SAD](../sad-archibot.md), BRD PR #2, UX PR #3, architecture PR #4, BR-002, BR-011, BR-012, ADR-002
 
 ## Context
 
 Approved inputs: BRD head `2279e1a76d9865d63e6d0b399831ed41c72191be`, UX head `23941092783f85e1b4f32ed6db7dcdf6f9842b73`, target gcp with Terraform.
 
-The owner wants model use free of charge (BR-011) and uses Archivist from the EEA. The Gemini API terms (`aistudio.google.com/docs/terms`, effective 2026-03-23, checked by the coordinating agent on 2026-12-01) say: "You may use only Paid Services when making API Clients available to users in the European Economic Area, Switzerland, or the United Kingdom." For users there, the paid-service data-use terms also apply to unpaid quota, so Google does not use the content to improve its products. Calls through a billed Cloud project count as Paid Service. The free tier includes `gemini-embedding-001`. The owner decided: "keep free for the primary and fallback models". Retrieval needs index and query embeddings from one model (ADR-002); citations must stay server-built (BR-002).
+The owner wants model use free of charge (BR-011) and uses Archibot from the EEA. The Gemini API terms (`aistudio.google.com/docs/terms`, effective 2026-03-23, checked by the coordinating agent on 2026-12-01) say: "You may use only Paid Services when making API Clients available to users in the European Economic Area, Switzerland, or the United Kingdom." For users there, the paid-service data-use terms also apply to unpaid quota, so Google does not use the content to improve its products. Calls through a billed Cloud project count as Paid Service. The free tier includes `gemini-embedding-001`. The owner decided: "keep free for the primary and fallback models". Retrieval needs index and query embeddings from one model (ADR-002); citations must stay server-built (BR-002).
 
 ## Decision
 

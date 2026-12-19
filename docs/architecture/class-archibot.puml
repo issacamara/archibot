@@ -1,0 +1,72 @@
+@startuml class-archibot
+title Archibot domain and contract types (ADR-002, ADR-003, ADR-007, contracts/openapi.yaml)
+enum Mode { study\n scenario }
+enum StudyForm { explanation\n example\n reference }
+enum ModelUsed { primary\n fallback }
+enum AnswerStatus { answered_full\n answered_partial\n out_of_scope\n no_passage\n clarify }
+class Chunk {
+  chunk_id : str
+  chapter : str
+  section : str
+  page_start : str {printed label}
+  page_end : str {printed label}
+  text : str
+  embedding : float[]
+}
+class Index {
+  version : str
+  pdf_sha256 : str
+  edition : str
+  embedding_model : str
+  chunks : Chunk[]
+  top_k(query_vec, k) : Chunk[]
+  resolve(chunk_ids) : Citation[]
+}
+class AskRequest {
+  mode : Mode
+  form : StudyForm [0..1]
+  question : str
+  clarification : Clarification [0..1]
+}
+class Clarification {
+  question : str
+  reply : str
+}
+class AskResult {
+  status : AnswerStatus
+  answer : str [0..1]
+  supported : str [0..1]
+  open : str [0..1]
+  no_rule : bool
+  not_from_book : str [0..1]
+  clarification_question : str [0..1]
+  model : ModelUsed
+  citations : Citation[]
+}
+class Citation {
+  chapter : str
+  section : str
+  page : str
+  chunk_ids : str[]
+}
+class Entry {
+  id : str
+  question : str
+  answer : str
+  citation : Citation[] {readOnly}
+  created_at : datetime
+  updated_at : datetime
+  schema_version : int
+}
+Index "1" *-- "many" Chunk
+AskRequest --> Mode
+AskRequest --> StudyForm
+AskRequest "1" o-- "0..1" Clarification
+AskResult --> AnswerStatus
+AskResult --> ModelUsed
+AskResult "1" o-- "0..*" Citation
+Entry "1" o-- "1..*" Citation
+Index ..> Citation : builds
+note bottom of AskResult : answered_* has >= 1 citation;\nout_of_scope / no_passage have none
+note bottom of Entry : Only persisted type (BR-006)
+@enduml

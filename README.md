@@ -1,10 +1,10 @@
-# Archivist
+# Archibot
 
-Archivist project generated from the software factory template
+Archibot project generated from the software factory template
 
 ## Project status
 
-Archivist is a grounded DAMA-DMBOK2 study assistant: a single FastAPI service that answers from one book (ingested from a PDF into an in-memory index), cites chapter, section and printed page, and keeps saved entries in Firestore, behind IAP, on Cloud Run (ADR-001 to ADR-007). The code, Terraform and delivery workflows are implemented on the `epic/5` branch (epic #5, PR #46 into `development`) and are not yet promoted: nothing is deployed until the owner completes the live run (#24). The selected deployment target is **gcp** for both development and production. The repository is **public**.
+Archibot is a grounded DAMA-DMBOK2 study assistant: a single FastAPI service that answers from one book (ingested from a PDF into an in-memory index), cites chapter, section and printed page, and keeps saved entries in Firestore, behind IAP, on Cloud Run (ADR-001 to ADR-007). The code, Terraform and delivery workflows are implemented on the `epic/5` branch (epic #5, PR #46 into `development`) and are not yet promoted: nothing is deployed until the owner completes the live run (#24). The selected deployment target is **gcp** for both development and production. The repository is **public**.
 
 ## Factory source
 
@@ -14,12 +14,12 @@ The factory revision is `a0b00b49b3438a60741c8563c424a0982c2e6a67`. The agents, 
 
 | Path | Content |
 | --- | --- |
-| `archivist/` | Python service: `api.py` (FastAPI app, guards, error envelope), `answer.py` (retrieval, prompt, grounded answer), `models.py` (Gemini client with fallback and backoff), `index.py` (index loader and retriever), `ingest.py` (PDF to index job, `python -m archivist.ingest`), `entries.py` (saved entries on Firestore), `citations.py` |
+| `archibot/` | Python service: `api.py` (FastAPI app, guards, error envelope), `answer.py` (retrieval, prompt, grounded answer), `models.py` (Gemini client with fallback and backoff), `index.py` (index loader and retriever), `ingest.py` (PDF to index job, `python -m archibot.ingest`), `entries.py` (saved entries on Firestore), `citations.py` |
 | `web/` | React and Vite UI (`web/src`), served by the service from `web/dist`; `web/src/api/schema.d.ts` is generated from the contract |
 | `tests/` | pytest suites per module, `tests/e2e` (Chromium and accessibility, run explicitly) and deploy script tests |
 | `infra/bootstrap`, `infra/app` | Terraform: per-project bootstrap (state, WIF, budget) and the workload (Cloud Run, bucket, Firestore, secrets) |
 | `scripts/`, `.github/` | Factory and deploy tooling, CI and deploy workflows |
-| `docs/` | `requirements` (BRD), `ux`, `architecture` (SAD, `adr/`, `contracts/openapi.yaml`, diagrams), `operations/runbook-archivist.md` |
+| `docs/` | `requirements` (BRD), `ux`, `architecture` (SAD, `adr/`, `contracts/openapi.yaml`, diagrams), `operations/runbook-archibot.md` |
 | `Dockerfile` | Multi-stage image for the Cloud Run service and the ingest job |
 
 The selected deploy guidance is in `deploy/gcp/README.md`. GitHub issue, PR and workflow guidance is under `.github`. Linked GitHub records carry approvals, planning and delivery evidence.
@@ -39,9 +39,9 @@ npm --prefix web ci && npm --prefix web test -- --run && npm --prefix web run bu
 npm --prefix web run gen:api                      # regenerate web/src/api/schema.d.ts, then git diff must be clean
 ```
 
-Run the app (needs a corpus bucket with an index; without one `/health` answers 503 `no_index`): set `ALLOWED_PRINCIPALS`, `CORPUS_BUCKET`, `EMBEDDING_MODEL_ID`, `PRIMARY_MODEL_ID`, `FALLBACK_MODEL_ID`, `GEMINI_API_KEY` (plus optional `ASK_DAILY_LIMIT`, `ASK_MIN_SCORE`, `ASK_TOP_K`, `STATIC_DIR`, `GOOGLE_CLOUD_PROJECT`) and start `uv run uvicorn --factory archivist.api:create_app --port 8080 --no-access-log`. Requests need the IAP header `X-Goog-Authenticated-User-Email: accounts.google.com:<allowed principal>`. The app logs metadata only (INFO for `archivist.*`: `ask_tuning`, per-ask `best`, `above`, `cited`, index load), never questions, answers or passages.
+Run the app (needs a corpus bucket with an index; without one `/health` answers 503 `no_index`): set `ALLOWED_PRINCIPALS`, `CORPUS_BUCKET`, `EMBEDDING_MODEL_ID`, `PRIMARY_MODEL_ID`, `FALLBACK_MODEL_ID`, `GEMINI_API_KEY` (plus optional `ASK_DAILY_LIMIT`, `ASK_MIN_SCORE`, `ASK_TOP_K`, `STATIC_DIR`, `GOOGLE_CLOUD_PROJECT`) and start `uv run uvicorn --factory archibot.api:create_app --port 8080 --no-access-log`. Requests need the IAP header `X-Goog-Authenticated-User-Email: accounts.google.com:<allowed principal>`. The app logs metadata only (INFO for `archibot.*`: `ask_tuning`, per-ask `best`, `above`, `cited`, index load), never questions, answers or passages.
 
-Ingest (the only PDF under `source/` of the corpus bucket, or choose one with `--pdf`): `python -m archivist.ingest --edition "<edition and printing>"` with `CORPUS_BUCKET`, `GEMINI_API_KEY`, `PRIMARY_MODEL_ID`, `FALLBACK_MODEL_ID` and `EMBEDDING_MODEL_ID` set; in the cloud it runs as the `archivist-ingest` job (runbook section 5). Build the image with `docker build -t archivist:local .`; CI then imports every module and translates real provider errors inside it.
+Ingest (the only PDF under `source/` of the corpus bucket, or choose one with `--pdf`): `python -m archibot.ingest --edition "<edition and printing>"` with `CORPUS_BUCKET`, `GEMINI_API_KEY`, `PRIMARY_MODEL_ID`, `FALLBACK_MODEL_ID` and `EMBEDDING_MODEL_ID` set; in the cloud it runs as the `archivist-ingest` job (runbook section 5). Build the image with `docker build -t archibot:local .`; CI then imports every module and translates real provider errors inside it.
 
 ## Bootstrap infrastructure (owner apply steps)
 

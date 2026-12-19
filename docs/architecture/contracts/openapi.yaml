@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
-  title: Archivist API
+  title: Archibot API
   version: 1.0.0
   description: >-
-    Contract for the Archivist service (SAD-archivist, ADR-002 to ADR-004, ADR-007).
+    Contract for the Archibot service (SAD-archibot, ADR-002 to ADR-004, ADR-007).
     Frozen at architecture approval; changes require an architecture decision.
     Every route is behind Identity-Aware Proxy (Google sign-in, owner account
     only); IAP sets the identity header and the app also checks it against
@@ -14,7 +14,7 @@ servers:
   - url: https://{service}
     variables:
       service:
-        default: archivist.example.run.app
+        default: archibot.example.run.app
 components:
   securitySchemes:
     iap:

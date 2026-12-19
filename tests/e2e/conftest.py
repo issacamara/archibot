@@ -12,8 +12,8 @@ from uuid import uuid4
 import pytest
 import uvicorn
 
-from archivist.api import Settings, create_app
-from archivist.models import ModelClient
+from archibot.api import Settings, create_app
+from archibot.models import ModelClient
 from tests.fakes import EMBED, FALLBACK, PRIMARY, FakeClock, FakeTransport
 from tests.index.test_retrieval import make_store, unit
 
@@ -31,7 +31,7 @@ def live(monkeypatch):
     assert Path("web/dist/index.html").is_file(), "Build the web UI before running E2E"
     from google.cloud import firestore
 
-    project = f"archivist-e2e-{uuid4().hex[:12]}"
+    project = f"archibot-e2e-{uuid4().hex[:12]}"
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", project)
     db = firestore.Client(project=project)
     entries = db.collection("entries")

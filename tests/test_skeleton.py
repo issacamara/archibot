@@ -7,4 +7,4 @@ import pytest
     "name", ["api", "models", "answer", "index", "entries", "ingest"]
 )
 def test_module_imports(name):
-    assert importlib.import_module(f"archivist.{name}")
+    assert importlib.import_module(f"archibot.{name}")

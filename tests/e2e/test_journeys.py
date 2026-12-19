@@ -6,7 +6,7 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-from archivist.models import ModelFailure, Rejected
+from archibot.models import ModelFailure, Rejected
 from tests.fakes import FALLBACK, PRIMARY
 
 CITATION = 'DAMA-DMBOK2, Ch, section "S0", page 1-2'

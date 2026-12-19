@@ -7,7 +7,7 @@
 - Status: Accepted
 - Decided by owner in chat, 2026-12-01 (relayed to the architect): PITR off
 - Architecture gate: the human decision on the PR head, recorded on the architecture PR, applies to the whole set
-- Related: [SAD](../sad-archivist.md), BRD PR #2, UX PR #3, architecture PR #4, BR-006, UX-015 to UX-018
+- Related: [SAD](../sad-archibot.md), BRD PR #2, UX PR #3, architecture PR #4, BR-006, UX-015 to UX-018
 
 ## Context
 

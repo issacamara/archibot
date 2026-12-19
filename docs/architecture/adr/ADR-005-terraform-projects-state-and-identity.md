@@ -7,7 +7,7 @@
 - Status: Accepted
 - Decided by owner in chat, 2026-12-01 (relayed to the architect): project IDs, region and 5 EUR budget
 - Architecture gate: the human decision on the PR head, recorded on the architecture PR, applies to the whole set
-- Related: [SAD](../sad-archivist.md), BRD PR #2, UX PR #3, architecture PR #4, AGENTS.md (Terraform mandatory), BR-011
+- Related: [SAD](../sad-archibot.md), BRD PR #2, UX PR #3, architecture PR #4, AGENTS.md (Terraform mandatory), BR-011
 
 ## Context
 

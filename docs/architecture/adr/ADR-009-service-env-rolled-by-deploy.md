@@ -6,7 +6,7 @@
 - Owner: sf-architect-agent (author); decision: repository owner at the architecture gate
 - Status: Proposed (needs the human architecture decision on the PR head)
 - Amends: [ADR-006](ADR-006-digest-promotion-verify-before-traffic.md) (extends "Terraform owns service shape and ignores image and traffic" to the container environment)
-- Related: [SAD](../sad-archivist.md), issue #58, #55, #24, [ADR-005](ADR-005-terraform-projects-state-and-identity.md), [ADR-008](ADR-008-openrouter-free-models.md)
+- Related: [SAD](../sad-archibot.md), issue #58, #55, #24, [ADR-005](ADR-005-terraform-projects-state-and-identity.md), [ADR-008](ADR-008-openrouter-free-models.md)
 
 ## Context
 

@@ -1,0 +1,185 @@
+name: Terraform plan
+
+# Speculative plan of infra/app on pull requests (ADR-005, SAD "Review and apply").
+# Fork PRs get no OIDC token and no repository variables; they only print a notice.
+# pull_request_target is deliberately not used: PR code must never run with base-repo privileges.
+on:
+  pull_request:
+    branches: [development, 'epic/**', main]
+    paths:
+      - 'infra/**'
+      - '.github/workflows/terraform-plan.yml'
+      - '.github/scripts/terraform-plan.sh'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - name: Select environment (prod only for PRs into main)
+        id: m
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "$IS_FORK" = "true" ]; then
+            echo "::notice::Fork pull request: no Terraform plan is run (no OIDC token or variables for forks). A maintainer plans it from a branch in this repository."
+            echo 'matrix={"include":[]}' >> "$GITHUB_OUTPUT"
+          elif [ "$BASE_REF" = "main" ]; then
+            echo 'matrix={"include":[{"env":"prod","prefix":"PROD"}]}' >> "$GITHUB_OUTPUT"
+          else
+            echo 'matrix={"include":[{"env":"dev","prefix":"DEV"}]}' >> "$GITHUB_OUTPUT"
+          fi
+
+  plan:
+    name: plan-${{ matrix.env }}
+    needs: select
+    if: needs.select.outputs.matrix != '{"include":[]}'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # id-token is needed here only (WIF as the read-only planner SA); no write access to the repository.
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
+    env:
+      TF_IN_AUTOMATION: '1'
+      TF_INPUT: '0'
+      TF_ENV: ${{ matrix.env }}
+      TF_PREFIX: ${{ matrix.prefix }}
+      # Repository variables (not secrets), set by the owner after infra/bootstrap is applied (README).
+      WIF_PROVIDER: ${{ vars[format('{0}_GCP_WIF_PROVIDER', matrix.prefix)] }}
+      PLANNER_SA: ${{ vars[format('{0}_GCP_PLANNER_SA', matrix.prefix)] }}
+      PROJECT_ID: ${{ vars[format('{0}_GCP_PROJECT_ID', matrix.prefix)] }}
+      OWNER_EMAIL: ${{ vars[format('{0}_OWNER_EMAIL', matrix.prefix)] }}
+      EXTRA_VARS: ${{ vars[format('{0}_TF_EXTRA_VARS', matrix.prefix)] }}
+    steps:
+      - name: Check configuration
+        id: cfg
+        run: |
+          set -euo pipefail
+          # Outside the workspace: actions/checkout empties the workspace, so output must not live there.
+          OUT_DIR="$RUNNER_TEMP/out"
+          echo "OUT_DIR=$OUT_DIR" >> "$GITHUB_ENV"
+          mkdir -p "$OUT_DIR"
+          missing=""
+          [ -n "$WIF_PROVIDER" ] || missing="$missing ${TF_PREFIX}_GCP_WIF_PROVIDER"
+          [ -n "$PLANNER_SA" ] || missing="$missing ${TF_PREFIX}_GCP_PLANNER_SA"
+          [ -n "$PROJECT_ID" ] || missing="$missing ${TF_PREFIX}_GCP_PROJECT_ID"
+          [ -n "$OWNER_EMAIL" ] || missing="$missing ${TF_PREFIX}_OWNER_EMAIL"
+          if [ -n "$missing" ]; then
+            msg="SKIPPED: no plan was produced for ${TF_ENV}. Repository variables not set:${missing}. The owner has not applied infra/bootstrap or has not recorded its outputs yet (README, Terraform plan workflow)."
+            echo "::warning title=Terraform plan skipped (${TF_ENV})::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            printf '### Terraform plan: %s\n\n> **%s**\n' "$TF_ENV" "$msg" > "$OUT_DIR/plan-${TF_ENV}.md"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.cfg.outputs.configured == 'true'
+        with:
+          persist-credentials: false
+
+      - id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        if: steps.cfg.outputs.configured == 'true'
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.PLANNER_SA }}
+          create_credentials_file: true
+
+      - id: tf
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        if: steps.cfg.outputs.configured == 'true'
+        with:
+          terraform_wrapper: false
+
+      - name: Plan infra/app
+        id: plan
+        if: steps.cfg.outputs.configured == 'true'
+        run: bash .github/scripts/terraform-plan.sh run
+
+      # A failure before the plan result (checkout, auth, setup, init) still gets a sticky comment.
+      - name: Write failure notice
+        if: failure()
+        env:
+          STEP_OUTCOMES: >-
+            checkout=${{ steps.checkout.outcome }} auth=${{ steps.auth.outcome }}
+            setup-terraform=${{ steps.tf.outcome }} plan=${{ steps.plan.outcome }}
+        run: |
+          set -euo pipefail
+          if [ -f .github/scripts/terraform-plan.sh ]; then
+            bash .github/scripts/terraform-plan.sh notice
+          else
+            mkdir -p "$OUT_DIR"
+            printf '### Terraform plan: %s\n\n> **FAILED before a plan was produced** (repository checkout unavailable). See the workflow run log.\n' "$TF_ENV" > "$OUT_DIR/plan-${TF_ENV}.md"
+          fi
+
+      - name: Keep result for the comment job
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plan-${{ matrix.env }}
+          path: ${{ runner.temp }}/out/plan-${{ matrix.env }}.md
+          retention-days: 1
+          if-no-files-found: error
+
+  comment:
+    name: plan-comment
+    needs: plan
+    if: always() && needs.plan.result != 'skipped' && needs.plan.result != 'cancelled'
+    runs-on: ubuntu-latest
+    # Write access is limited to this job, which has no OIDC token, no checkout and runs no PR code.
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: plan-*
+          merge-multiple: true
+          path: out
+
+      - name: Post or update the plan comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          marker='<!-- terraform-plan-sticky -->'
+          {
+            echo "$marker"
+            shopt -s nullglob
+            files=(out/plan-*.md)
+            if [ "${#files[@]}" -gt 0 ]; then cat "${files[@]}"; else printf '### Terraform plan\n\n> **No plan result was produced** (the plan job ended before writing one). See the workflow run.\n'; fi
+            # shellcheck disable=SC2016 # backticks are literal Markdown
+            printf '\n_Head `%s`, [workflow run](%s)._\n' "${HEAD_SHA:0:12}" "$RUN_URL"
+          } > full.md
+          head -c 62000 full.md > body.md
+          jq -n --rawfile body body.md '{body: $body}' > payload.json
+
+          id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
+            --jq "[.[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\")))][0].id // empty" | head -n1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" --input payload.json --jq .html_url
+          else
+            gh api -X POST "repos/$REPO/issues/$PR/comments" --input payload.json --jq .html_url
+          fi

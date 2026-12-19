@@ -1,0 +1,170 @@
+{
+ "schema_version": 1,
+ "diagram_type": "sequence",
+ "meta": {
+  "title": "Deploy dev: env rolled with the candidate, apply leaves the template alone (ADR-009)",
+  "output": "docs/architecture/sequence-deploy-env-roll.archify.html",
+  "column_fit": "spread",
+  "viewBox": [
+   1080,
+   680
+  ],
+  "quality_profile": "showcase"
+ },
+ "participants": [
+  {
+   "id": "wf",
+   "type": "cloud",
+   "label": "Deploy dev workflow",
+   "sublabel": "GitHub Actions"
+  },
+  {
+   "id": "tf",
+   "type": "backend",
+   "label": "Terraform",
+   "sublabel": "infra/app"
+  },
+  {
+   "id": "svc",
+   "type": "backend",
+   "label": "Cloud Run service",
+   "sublabel": "archibot"
+  },
+  {
+   "id": "cand",
+   "type": "backend",
+   "label": "Candidate revision",
+   "sublabel": "cand-sha7"
+  },
+  {
+   "id": "smoke",
+   "type": "security",
+   "label": "Smoke test",
+   "sublabel": "through IAP"
+  }
+ ],
+ "messages": [
+  {
+   "id": "m0",
+   "from": "wf",
+   "to": "tf",
+   "y": 160,
+   "label": "apply saved plan",
+   "variant": "default"
+  },
+  {
+   "id": "m1",
+   "from": "tf",
+   "to": "svc",
+   "y": 190,
+   "label": "no template change (env ignored)",
+   "variant": "dashed"
+  },
+  {
+   "id": "m2",
+   "from": "tf",
+   "to": "wf",
+   "y": 220,
+   "label": "job updated, drift 0",
+   "variant": "return"
+  },
+  {
+   "id": "m3",
+   "from": "wf",
+   "to": "svc",
+   "y": 250,
+   "label": "pin traffic to serving revision",
+   "variant": "default"
+  },
+  {
+   "id": "m4",
+   "from": "wf",
+   "to": "tf",
+   "y": 280,
+   "label": "output service_runtime",
+   "variant": "default"
+  },
+  {
+   "id": "m5",
+   "from": "tf",
+   "to": "wf",
+   "y": 310,
+   "label": "env map + secret refs",
+   "variant": "return"
+  },
+  {
+   "id": "m6",
+   "from": "wf",
+   "to": "svc",
+   "y": 340,
+   "label": "deploy digest --no-traffic + env",
+   "variant": "emphasis"
+  },
+  {
+   "id": "m7",
+   "from": "svc",
+   "to": "cand",
+   "y": 370,
+   "label": "create revision (image + env)",
+   "variant": "emphasis"
+  },
+  {
+   "id": "m8",
+   "from": "wf",
+   "to": "cand",
+   "y": 400,
+   "label": "env-matches check",
+   "variant": "security"
+  },
+  {
+   "id": "m9",
+   "from": "cand",
+   "to": "wf",
+   "y": 430,
+   "label": "match, else fail before traffic",
+   "variant": "return"
+  },
+  {
+   "id": "m10",
+   "from": "wf",
+   "to": "smoke",
+   "y": 460,
+   "label": "smoke candidate URL",
+   "variant": "security"
+  },
+  {
+   "id": "m11",
+   "from": "smoke",
+   "to": "wf",
+   "y": 490,
+   "label": "pass, else no traffic moved",
+   "variant": "return"
+  },
+  {
+   "id": "m12",
+   "from": "wf",
+   "to": "svc",
+   "y": 520,
+   "label": "update-traffic candidate=100",
+   "variant": "emphasis"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "emerald",
+   "title": "Apply",
+   "items": [
+    "Service env, image and revision name are ignored, so Terraform sends no template update",
+    "No 409; traffic stays pinned on the serving revision"
+   ]
+  },
+  {
+   "dot": "rose",
+   "title": "Gate before traffic",
+   "items": [
+    "Candidate env must equal the service_runtime output",
+    "Smoke through IAP unchanged (ADR-006); either failure leaves traffic on the previous revision"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,4 @@
+project_id         = "dev-archivist"
+environment        = "dev"
+billing_account_id = "XXXXXX-XXXXXX-XXXXXX"
+# budget_amount and budget_currency default to 5 EUR; currency must match the billing account.

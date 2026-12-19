@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "038d3c6e-1068-4a9d-8956-2680cb203749",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "/Users/issacamara/Developer/archivist-business/docs/requirements/activity-archibot-answer-and-save.archify.json",
+  "output": "/Users/issacamara/Developer/archivist-business/docs/requirements/activity-archibot-answer-and-save.archify.html",
+  "specification": {
+    "sha256": "d3aa191fc4e04aa8b3e514dad2428d8cd09452376bfab3be542b8b04e2aa8126",
+    "bytes": 4134
+  },
+  "artifact": {
+    "sha256": "d6583bce324ede0e969574b5de70a842e76ae7aea9ad1342f2c8c0b57baa2b56",
+    "bytes": 765433
+  }
+}

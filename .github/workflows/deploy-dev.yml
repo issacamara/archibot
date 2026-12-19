@@ -1,0 +1,286 @@
+name: Deploy dev
+
+# Build once, deploy by digest, smoke the candidate through IAP, then shift traffic (ADR-005, ADR-006, SAD
+# "CI and delivery"). Runs only on the development branch: the dev deployer SA is pinned to that ref in
+# infra/bootstrap, so any other ref could not federate anyway. Decision logic lives in scripts/deploy_dev.py
+# (unit-tested in tests/test_deploy_dev.py).
+on:
+  push:
+    branches: [development]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment at a time; a running apply is never cancelled (it would leave a state lock behind).
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy-dev
+    if: github.ref == 'refs/heads/development'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: dev
+    # The only job in this repository that federates to the dev project as the deployer SA.
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+      revision: ${{ steps.candidate.outputs.revision }}
+      previous_revision: ${{ steps.prev.outputs.revision }}
+      candidate_url: ${{ steps.candidate.outputs.url }}
+    env:
+      TF_IN_AUTOMATION: '1'
+      TF_INPUT: '0'
+      TF_ENV: dev
+      # Single source for the region: also passed to Terraform below, so a `region` in EXTRA_VARS cannot diverge.
+      REGION: europe-west1
+      SERVICE: archivist
+      JOB: archivist-ingest
+      # Repository variables (not secrets); names follow terraform-plan.yml (<ENV>_GCP_*, <ENV>_OWNER_EMAIL).
+      GCP_WIF_PROVIDER: ${{ vars.DEV_GCP_WIF_PROVIDER }}
+      GCP_DEPLOYER_SA: ${{ vars.DEV_GCP_DEPLOYER_SA }}
+      GCP_PROJECT_ID: ${{ vars.DEV_GCP_PROJECT_ID }}
+      OWNER_EMAIL: ${{ vars.DEV_OWNER_EMAIL }}
+      # Public OAuth client ID of the IAP client: the ID-token audience for the smoke test and an infra/app input.
+      IAP_OAUTH_CLIENT_ID: ${{ vars.DEV_IAP_OAUTH_CLIENT_ID }}
+      # 'true' only after the owner added the secret versions (staged apply, README).
+      SECRETS_READY: ${{ vars.DEV_SECRETS_READY }}
+      EXTRA_VARS: ${{ vars.DEV_TF_EXTRA_VARS }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check configuration
+        id: cfg
+        run: |
+          set -euo pipefail
+          python3 scripts/deploy_dev.py check-config >/dev/null 2>"$RUNNER_TEMP/cfg.err"
+          cat "$RUNNER_TEMP/cfg.err"
+          if grep -q '^configured=false' "$GITHUB_OUTPUT"; then
+            msg="SKIPPED: nothing was applied or deployed to dev. $(cat "$RUNNER_TEMP/cfg.err") The owner has not applied infra/bootstrap or has not recorded its outputs yet (README, Deploy dev workflow)."
+            echo "::warning title=Deploy dev skipped::$msg"
+            printf '### Deploy dev\n\n> **%s**\n' "$msg" >> "$GITHUB_STEP_SUMMARY"
+          elif grep -q '^deploy=false' "$GITHUB_OUTPUT"; then
+            msg="Terraform will be applied, but no image is built or deployed: DEV_SECRETS_READY is not 'true' or DEV_IAP_OAUTH_CLIENT_ID is unset (staged first deploy, README)."
+            echo "::warning title=Deploy dev: apply only::$msg"
+            printf '### Deploy dev\n\n> **%s**\n' "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        if: steps.cfg.outputs.configured == 'true'
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOYER_SA }}
+          create_credentials_file: true
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        if: steps.cfg.outputs.configured == 'true'
+        with:
+          terraform_wrapper: false
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        if: steps.cfg.outputs.configured == 'true'
+
+      - name: Terraform plan with destroy guard
+        if: steps.cfg.outputs.configured == 'true'
+        working-directory: infra/app
+        run: |
+          set -euo pipefail
+          extra="${EXTRA_VARS:-}"
+          [ -n "$extra" ] || extra='{}'
+          sr=false
+          [ "$SECRETS_READY" = "true" ] && sr=true
+          jq -n --argjson extra "$extra" --arg p "$GCP_PROJECT_ID" --arg e "$TF_ENV" --arg o "$OWNER_EMAIL" \
+            --arg c "${IAP_OAUTH_CLIENT_ID:-}" --argjson s "$sr" --arg r "$REGION" \
+            '$extra + {project_id: $p, environment: $e, owner_email: $o, iap_oauth_client_id: $c, secrets_ready: $s, region: $r}' \
+            > "$RUNNER_TEMP/apply.tfvars.json"
+          terraform init -backend-config="env/${TF_ENV}.backend.hcl" -input=false
+          terraform plan -input=false -lock-timeout=300s -out="$RUNNER_TEMP/tfplan" \
+            -var-file="$RUNNER_TEMP/apply.tfvars.json"
+          terraform show -json "$RUNNER_TEMP/tfplan" > "$RUNNER_TEMP/plan.json"
+          python3 "$GITHUB_WORKSPACE/scripts/deploy_dev.py" guard-plan "$RUNNER_TEMP/plan.json"
+
+      - name: Terraform apply (the saved plan)
+        if: steps.cfg.outputs.configured == 'true'
+        working-directory: infra/app
+        run: terraform apply -input=false -lock-timeout=300s "$RUNNER_TEMP/tfplan"
+
+      - name: Drift check (plan -detailed-exitcode)
+        id: drift
+        if: steps.cfg.outputs.configured == 'true'
+        working-directory: infra/app
+        run: |
+          set +e
+          terraform plan -input=false -lock-timeout=300s -detailed-exitcode -var-file="$RUNNER_TEMP/apply.tfvars.json"
+          rc=$?
+          set -e
+          echo "exit=$rc" >> "$GITHUB_OUTPUT"
+          [ "$rc" -eq 0 ] || echo "::error::Drift check exit $rc (0 = no drift, 1 = error, 2 = pending changes)"
+          exit "$rc"
+
+      # ADR-009: Terraform no longer owns the service env after creation; the candidate below rolls it from this output.
+      - name: Read the service runtime (Terraform output)
+        if: steps.cfg.outputs.deploy == 'true'
+        working-directory: infra/app
+        run: terraform output -json service_runtime > "$RUNNER_TEMP/service_runtime.json"
+
+      - name: Build and push image by digest
+        id: digest
+        if: steps.cfg.outputs.deploy == 'true'
+        run: |
+          set -euo pipefail
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          repo="${REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/archivist/archivist"
+          docker buildx build --push --provenance=false \
+            --build-arg "BUILD_SHA=${GITHUB_SHA}" \
+            --tag "${repo}:sha-${GITHUB_SHA}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --metadata-file "$RUNNER_TEMP/build.json" .
+          python3 scripts/deploy_dev.py parse-digest "$RUNNER_TEMP/build.json" >/dev/null
+          echo "repo=${repo}" >> "$GITHUB_OUTPUT"
+
+      - name: Record serving revision and pin traffic to it
+        id: prev
+        if: steps.cfg.outputs.deploy == 'true'
+        env:
+          REPO: ${{ steps.digest.outputs.repo }}
+        run: |
+          set -euo pipefail
+          gcloud run services describe "$SERVICE" --region "$REGION" --project "$GCP_PROJECT_ID" --format=json > "$RUNNER_TEMP/before.json"
+          python3 scripts/deploy_dev.py serving-revision "$RUNNER_TEMP/before.json" >/dev/null
+          prev="$(sed -n 's/^revision=//p' "$GITHUB_OUTPUT" | tail -n1)"
+          # First deploy is decided from the image of the SERVING revision, never the service template
+          # (a failed earlier attempt already replaced the template with its candidate).
+          gcloud run revisions describe "$prev" --region "$REGION" --project "$GCP_PROJECT_ID" --format=json > "$RUNNER_TEMP/serving.json"
+          python3 scripts/deploy_dev.py first-deploy "$RUNNER_TEMP/serving.json" "$REPO" >/dev/null
+          # Pin first, so the --no-traffic deploy can never shift traffic by following "latest".
+          gcloud run services update-traffic "$SERVICE" --region "$REGION" --project "$GCP_PROJECT_ID" --to-revisions="${prev}=100"
+
+      - name: Deploy candidate revision (no traffic)
+        id: candidate
+        if: steps.cfg.outputs.deploy == 'true'
+        env:
+          IMAGE: ${{ steps.digest.outputs.repo }}@${{ steps.digest.outputs.digest }}
+        run: |
+          set -euo pipefail
+          tag="cand-${GITHUB_SHA:0:7}"
+          # Env and secret references replace the full set on the candidate (ADR-009); file because ALLOWED_PRINCIPALS has a comma.
+          # render-env prints exactly one line, secrets=<flag>; take it from stdout, not from the shared $GITHUB_OUTPUT.
+          rendered="$(python3 scripts/deploy_dev.py render-env "$RUNNER_TEMP/service_runtime.json" "$RUNNER_TEMP/env.yaml")"
+          secrets="${rendered#secrets=}"
+          if [ -n "$secrets" ]; then secret_flag=(--set-secrets "$secrets"); else secret_flag=(--clear-secrets); fi
+          gcloud run deploy "$SERVICE" --image "$IMAGE" --region "$REGION" --project "$GCP_PROJECT_ID" \
+            --no-traffic --tag "$tag" --env-vars-file "$RUNNER_TEMP/env.yaml" "${secret_flag[@]}" --quiet
+          gcloud run services describe "$SERVICE" --region "$REGION" --project "$GCP_PROJECT_ID" --format=json > "$RUNNER_TEMP/after.json"
+          echo "revision=$(jq -r '.status.latestCreatedRevisionName' "$RUNNER_TEMP/after.json")" >> "$GITHUB_OUTPUT"
+          python3 scripts/deploy_dev.py candidate-url "$RUNNER_TEMP/after.json" "$tag" >/dev/null
+
+      # ADR-009 gate: the candidate must carry exactly Terraform's env before any smoke or traffic.
+      - name: Candidate environment matches Terraform
+        id: envmatch
+        if: steps.cfg.outputs.deploy == 'true'
+        env:
+          REVISION: ${{ steps.candidate.outputs.revision }}
+        run: |
+          set -euo pipefail
+          gcloud run revisions describe "$REVISION" --region "$REGION" --project "$GCP_PROJECT_ID" --format=json > "$RUNNER_TEMP/candidate-rev.json"
+          python3 scripts/deploy_dev.py env-matches "$RUNNER_TEMP/service_runtime.json" "$RUNNER_TEMP/candidate-rev.json"
+
+      # ID token for the IAP audience (the OAuth client ID), issued to the deployer SA through WIF
+      # (Cloud Run IAP programmatic access). Verified only on the first real run (SAD, ADR-006).
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        id: idtoken
+        if: steps.cfg.outputs.deploy == 'true'
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOYER_SA }}
+          token_format: id_token
+          id_token_audience: ${{ env.IAP_OAUTH_CLIENT_ID }}
+          id_token_include_email: true
+          create_credentials_file: false
+          export_environment_variables: false
+
+      - name: Smoke candidate through IAP
+        id: smoke
+        if: steps.cfg.outputs.deploy == 'true'
+        env:
+          SMOKE_TOKEN: ${{ steps.idtoken.outputs.id_token }}
+          CANDIDATE_URL: ${{ steps.candidate.outputs.url }}
+          FIRST_DEPLOY: ${{ steps.prev.outputs.first_deploy }}
+        run: |
+          set -euo pipefail
+          flag=""
+          [ "$FIRST_DEPLOY" = "true" ] && flag="--first-deploy"
+          python3 scripts/deploy_dev.py smoke "$CANDIDATE_URL" $flag
+
+      - name: Shift traffic to the candidate
+        id: shift
+        if: steps.cfg.outputs.deploy == 'true'
+        env:
+          REVISION: ${{ steps.candidate.outputs.revision }}
+        run: |
+          set -euo pipefail
+          gcloud run services update-traffic "$SERVICE" --region "$REGION" --project "$GCP_PROJECT_ID" --to-revisions="${REVISION}=100"
+
+      # Only an image that passed the smoke test and is serving traffic is promotable: the production lookup
+      # requires this tag, never the build-time sha-<commit> tag. It sits between the shift and the ingest job
+      # update, so a tag failure rolls traffic back before the job image changes (no split state). The tag means
+      # "passed smoke and shift"; it is not removed if the job update fails afterwards.
+      - name: Mark the image verified
+        id: verified
+        if: steps.cfg.outputs.deploy == 'true'
+        env:
+          IMAGE: ${{ steps.digest.outputs.repo }}@${{ steps.digest.outputs.digest }}
+          REPO: ${{ steps.digest.outputs.repo }}
+        run: gcloud artifacts docker tags add "$IMAGE" "${REPO}:verified-${GITHUB_SHA}"
+
+      - name: Update the ingest job image
+        id: job
+        if: steps.cfg.outputs.deploy == 'true'
+        env:
+          IMAGE: ${{ steps.digest.outputs.repo }}@${{ steps.digest.outputs.digest }}
+        run: gcloud run jobs update "$JOB" --image "$IMAGE" --region "$REGION" --project "$GCP_PROJECT_ID" --quiet
+
+      # Smoke failure never reaches here (no traffic moved). This covers a failure while or after shifting.
+      - name: Roll back traffic to the previous revision
+        if: failure() && steps.shift.outcome != 'skipped' && steps.prev.outputs.revision != ''
+        env:
+          PREVIOUS: ${{ steps.prev.outputs.revision }}
+        run: |
+          gcloud run services update-traffic "$SERVICE" --region "$REGION" --project "$GCP_PROJECT_ID" --to-revisions="${PREVIOUS}=100"
+
+      - name: Job summary
+        if: always() && steps.cfg.outputs.configured == 'true'
+        env:
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          REVISION: ${{ steps.candidate.outputs.revision }}
+          PREVIOUS: ${{ steps.prev.outputs.revision }}
+          FIRST_DEPLOY: ${{ steps.prev.outputs.first_deploy }}
+          SMOKE: ${{ steps.smoke.outcome }}
+          SHIFT: ${{ steps.shift.outcome }}
+          DRIFT: ${{ steps.drift.outputs.exit }}
+        run: |
+          set -euo pipefail
+          models="n/a"
+          [ -f "$RUNNER_TEMP/after.json" ] && models="$(python3 scripts/deploy_dev.py model-ids "$RUNNER_TEMP/after.json")"
+          {
+            echo "### Deploy dev"
+            echo
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| Commit | \`${GITHUB_SHA}\` |"
+            echo "| Image digest | \`${DIGEST:-not built}\` |"
+            echo "| Candidate revision | \`${REVISION:-none}\` |"
+            echo "| Previous revision | \`${PREVIOUS:-none}\` |"
+            echo "| First deploy (503 smoke exception) | ${FIRST_DEPLOY:-n/a} |"
+            echo "| Smoke | ${SMOKE:-skipped} |"
+            echo "| Traffic shift | ${SHIFT:-skipped} |"
+            echo "| Drift check exit code | ${DRIFT:-not run} |"
+            echo "| Models | \`${models}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"

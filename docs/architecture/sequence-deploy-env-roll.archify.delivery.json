@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "85952f72-09e6-4e0a-93e9-3bd7c35c8da1",
+  "status": "current",
+  "command": "deliver",
+  "type": "sequence",
+  "input": "/private/tmp/claude-501/s/672721501027/scratchpad/wt-arch58/docs/architecture/sequence-deploy-env-roll.archify.json",
+  "output": "/private/tmp/claude-501/s/672721501027/scratchpad/wt-arch58/docs/architecture/sequence-deploy-env-roll.archify.html",
+  "specification": {
+    "sha256": "bc7f369e8a7fb8bae9f6e1362fa08e397bec8f7adf1eeb5b262e1a32881e47e4",
+    "bytes": 3143
+  },
+  "artifact": {
+    "sha256": "68723161b0abaf196b347a06dd8c6696b97f51977d900abe30fa7a9ad045a89c",
+    "bytes": 755894
+  }
+}

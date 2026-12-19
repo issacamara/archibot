@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Stub gcloud for tests/test_deploy_dev_live.py: a tiny in-file Cloud Run service model."""
+
+import json
+import os
+import sys
+
+a = sys.argv[1:]
+st = os.environ["SIM_STATE"]
+sc = json.load(open(st + "/scenario.json"))
+open(os.environ["SIM_CALLS"], "a").write("gcloud " + " ".join(a) + "\n")
+svc = json.load(open(st + "/service.json"))
+fail = sc.get("fail", "")
+
+
+def save():
+    json.dump(svc, open(st + "/service.json", "w"))
+
+
+def arg(name):
+    for x in a:
+        if x.startswith(name + "="):
+            return x.split("=", 1)[1]
+    if name in a:
+        return a[a.index(name) + 1]
+
+
+if a[:2] == ["auth", "configure-docker"]:
+    sys.exit(0)
+if a[:4] == ["artifacts", "docker", "images", "describe"]:  # prod promotion lookups
+    ref = a[4]
+    if "/dev-archivist/" in ref:
+        if sc.get("dev_missing") or (
+            ":verified-" in ref and sc.get("dev_unverified")  # only sha-<commit> exists
+        ):
+            sys.exit(1)
+        print(json.dumps({"image_summary": {"digest": "sha256:" + "a" * 64}}))
+        sys.exit(0)
+    cp = st + "/copied.json"
+    if not os.path.exists(cp) or json.load(open(cp))["ref"] != ref:
+        sys.exit(1)
+    print(json.dumps({"image_summary": {"digest": json.load(open(cp))["digest"]}}))
+    sys.exit(0)
+if a[:4] == ["artifacts", "docker", "tags", "add"]:  # deploy-dev: verified-<sha> after the shift
+    assert "@sha256:" in a[4] and ":verified-" in a[5], a
+    sys.exit(1 if fail == "verified" else 0)
+if a[:3] == ["run", "services", "describe"]:
+    print(json.dumps(svc))
+    sys.exit(0)
+if a[:3] == ["run", "revisions", "describe"]:
+    img = svc["revision_images"][a[3]]
+    env = svc.get("revision_env", {}).get(a[3], [])
+    print(json.dumps({"spec": {"containers": [{"image": img, "env": env}]}}))
+    sys.exit(0)
+if a[:2] == ["run", "deploy"]:
+    if fail == "deploy":
+        sys.exit(1)
+    assert "--no-traffic" in a and arg("--tag") and "@sha256:" in arg("--image"), a
+    t = svc["spec"]["template"]["spec"]["containers"][0]
+    t["image"] = arg("--image")
+    rev = "archivist-00002-bbb"
+    svc["revision_images"][rev] = arg("--image")
+    # ADR-009: the candidate takes exactly the env file and secret references it was given
+    assert os.path.exists(arg("--env-vars-file")) and ("--clear-secrets" in a) != bool(arg("--set-secrets")), a
+    env = [{"name": k, "value": v} for k, v in json.load(open(arg("--env-vars-file"))).items()]
+    for kv in (arg("--set-secrets") or "").split(","):
+        if kv:
+            name, ref = kv.split("=")
+            env.append({"name": name, "valueFrom": {"secretKeyRef": dict(zip(("name", "key"), ref.split(":")))}})
+    if sc.get("env_drop"):
+        env = [e for e in env if e["name"] != sc["env_drop"]]
+    svc.setdefault("revision_env", {})[rev] = env
+    svc["status"]["latestCreatedRevisionName"] = rev
+    url = "https://%s---archivist-x-ew.a.run.app" % arg("--tag")
+    svc["status"]["traffic"].append(
+        {"revisionName": rev, "tag": arg("--tag"), "url": url, "percent": 0}
+    )
+    save()
+    sys.exit(0)
+if a[:3] == ["run", "services", "update-traffic"]:
+    tgt = arg("--to-revisions").split("=")[0]
+    if fail == "shift_first" and tgt == "archivist-00002-bbb":
+        sys.exit(1)
+    tags = [t for t in svc["status"]["traffic"] if t.get("tag")]
+    svc["status"]["traffic"] = [{"revisionName": tgt, "percent": 100}] + [
+        t for t in tags if t["revisionName"] != tgt
+    ]
+    save()
+    sys.exit(0)
+if a[:3] == ["run", "jobs", "update"]:
+    sys.exit(1 if fail == "jobs" else 0)
+print("unexpected gcloud", a, file=sys.stderr)
+sys.exit(99)

@@ -1,0 +1,244 @@
+openapi: 3.1.0
+info:
+  title: Archibot API
+  version: 1.0.0
+  description: >-
+    Contract for the Archibot service (SAD-archibot, ADR-002 to ADR-004, ADR-007).
+    Frozen at architecture approval; changes require an architecture decision.
+    Every route is behind Identity-Aware Proxy (Google sign-in, owner account
+    only); IAP sets the identity header and the app also checks it against
+    its allowed principals. /api routes accept only application/json bodies
+    and reject a foreign Origin. Nothing from /api/ask is stored (BR-006).
+    The React client's types are generated from this file.
+servers:
+  - url: https://{service}
+    variables:
+      service:
+        default: archibot.example.run.app
+components:
+  securitySchemes:
+    iap:
+      type: apiKey
+      in: header
+      name: X-Goog-Authenticated-User-Email
+      description: Set by IAP after Google sign-in (ADR-004); clients never send it themselves.
+  schemas:
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          enum: [validation, unauthorized, forbidden, not_found, daily_limit, busy, not_ready, internal]
+          description: "`internal` is an unexpected server error (500); its message is generic and never carries exception details. Every error the app returns uses this envelope, including router-level responses: an unknown path or an entry id that cannot exist is 404 `not_found`; a wrong method is 405 `validation`; malformed JSON is 400 `validation`."
+        message: {type: string}
+    Citation:
+      type: object
+      description: Built by the server from index metadata; never from model text (BR-002).
+      required: [chapter, section, page, chunk_ids]
+      properties:
+        chapter: {type: string, examples: ["Chapter 3: Data Governance"]}
+        section: {type: string, examples: ["Activities"]}
+        page: {type: string, description: Printed page label from the PDF or a range, examples: ["78", "78-79"]}
+        chunk_ids:
+          type: array
+          minItems: 1
+          items: {type: string}
+    AskRequest:
+      type: object
+      required: [mode, question]
+      additionalProperties: false
+      properties:
+        mode: {type: string, enum: [study, scenario]}
+        form:
+          type: string
+          enum: [explanation, example, reference]
+          description: Required when mode is study; ignored otherwise (BR-003).
+        question: {type: string, minLength: 1, maxLength: 2000, description: Rejected if blank after trim}
+        clarification:
+          type: object
+          description: Present only on the second Scenario call; no further clarification is offered (BR-004).
+          required: [question, reply]
+          additionalProperties: false
+          properties:
+            question: {type: string, maxLength: 1000}
+            reply: {type: string, minLength: 1, maxLength: 1000}
+    AskResult:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [answered_full, answered_partial, out_of_scope, no_passage, clarify]
+        answer: {type: string, description: Present for answered_* only}
+        supported: {type: string, description: answered_partial only}
+        open: {type: string, description: answered_partial only}
+        no_rule: {type: boolean, description: True when the book gives no sequence or selection rule (BR-005)}
+        not_from_book: {type: string, description: Content not stated by the book; never cited (BR-013)}
+        clarification_question: {type: string, description: clarify only}
+        model:
+          type: string
+          enum: [primary, fallback]
+          description: Which free Gemini API model produced the result (ADR-007); evidence only, not answer content
+        citations:
+          type: array
+          description: At least one for answered_*; empty otherwise; built by the server for either model
+          items: {$ref: '#/components/schemas/Citation'}
+    EntryCreate:
+      type: object
+      required: [question, answer, citation_ids]
+      additionalProperties: false
+      properties:
+        question: {type: string, minLength: 1, maxLength: 2000}
+        answer: {type: string, minLength: 1, maxLength: 20000}
+        citation_ids:
+          type: array
+          minItems: 1
+          items: {type: string}
+          description: Chunk IDs from the AskResult; unknown IDs are rejected
+    EntryUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      description: Citation cannot be edited (UX decision, protects BR-002)
+      properties:
+        question: {type: string, minLength: 1, maxLength: 2000}
+        answer: {type: string, minLength: 1, maxLength: 20000}
+    Entry:
+      type: object
+      required: [id, question, answer, citation, created_at, updated_at]
+      properties:
+        id: {type: string}
+        question: {type: string}
+        answer: {type: string}
+        citation:
+          type: array
+          items: {$ref: '#/components/schemas/Citation'}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+  responses:
+    BadRequest:
+      description: Validation failure
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unauthorized:
+      description: "Sent by IAP, before a request reaches the app, when the user is not signed in. The app itself never returns 401: a missing or unlisted principal is 403 (error=forbidden)."
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Forbidden:
+      description: Identity header missing, principal not in the app's allowed principals, or a cross-origin mutating request (error=forbidden; ADR-004). Applies to every /api path, including unknown ones.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    NotFound:
+      description: Entry not found
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+security:
+  - iap: []
+paths:
+  /health:
+    get:
+      security: []
+      summary: Readiness (Cloud Run probes call it inside the container, not through IAP)
+      responses:
+        '200':
+          description: Index loaded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, index_version, build]
+                properties:
+                  status: {type: string, const: ok}
+                  index_version: {type: string}
+                  build: {type: string, description: Commit SHA of the image}
+                  edition: {type: string}
+                  chunk_count: {type: integer}
+                  embedding_model: {type: string}
+        '503':
+          description: >-
+            Index not loaded, failed to load or built with another embedding model or
+            dimension; never contains corpus text. The index loads once at startup; reason `loading` is only observable before the server listens (uvicorn listens after startup), so probes normally see the other codes. EMBEDDING_DIMS is a code constant (768); EMBEDDING_MODEL_ID must be set (unset fails closed with embedding_mismatch). A load longer than the startup probe window (24 x 5 s) fails the revision.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, reason]
+                properties:
+                  status: {type: string, const: not_ready}
+                  reason:
+                    type: string
+                    enum: [loading, no_index, invalid_index, embedding_mismatch, load_error]
+  /api/ask:
+    post:
+      summary: Answer a question from the book; stores nothing
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AskRequest'}}}
+      responses:
+        '200':
+          description: Result in one of the answer panel states
+          content: {application/json: {schema: {$ref: '#/components/schemas/AskResult'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429':
+          description: Daily ask limit reached
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '503':
+          description: >-
+            error=busy when both free generation models (primary, fallback) or the
+            embedding model are out of quota or failing; the UI says "busy, try
+            later" and offers Retry. error=not_ready when the index is not loaded.
+          headers:
+            Retry-After:
+              description: Seconds until a retry is sensible (busy only)
+              schema: {type: integer, minimum: 1}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  /api/entries:
+    get:
+      summary: List saved entries, newest first
+      responses:
+        '200':
+          description: Entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Entry'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      summary: Save a selected answer
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/EntryCreate'}}}
+      responses:
+        '201':
+          description: Saved
+          content: {application/json: {schema: {$ref: '#/components/schemas/Entry'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/entries/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string}
+    patch:
+      summary: Edit question or answer
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/EntryUpdate'}}}
+      responses:
+        '200':
+          description: Updated
+          content: {application/json: {schema: {$ref: '#/components/schemas/Entry'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      summary: Permanently delete an entry (no undo)
+      responses:
+        '204': {description: Deleted}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}

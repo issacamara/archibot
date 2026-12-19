@@ -1,0 +1,8 @@
+project_id  = "dev-archivist"
+environment = "dev"
+owner_email = "owner@example.com"
+# iap_oauth_client_id = "<id>.apps.googleusercontent.com"   # after the owner creates the OAuth client
+# secrets_ready = true   # second apply, after secret versions and iap_oauth_client_id exist
+# Tuning (BR-010 owner trial): change here or through DEV_TF_EXTRA_VARS, never by editing the service env by hand.
+# ask_min_score = 0.30   # 0 to 1
+# ask_top_k     = 8      # integer 1 to 20

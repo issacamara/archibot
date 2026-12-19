@@ -1,0 +1,45 @@
+[project]
+name = "archibot"
+version = "0.1.0"
+description = "Grounded DAMA-DMBOK2 study assistant"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi",
+    "google-cloud-firestore>=2.21",
+    "google-cloud-storage>=3.17.2",
+    "google-genai>=3.6.1",
+    "httpx2",
+    "numpy>=2.0",
+    "pypdf>=7.2.0",
+    "uvicorn",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+    "pip-audit",
+    "httpx>=0.29.0",
+    "pyyaml>=6.0.4",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+target-version = "py312"
+# scripts/ is factory-owned tooling, not application code
+extend-exclude = ["scripts"]
+
+[tool.ruff.lint]
+# S = bandit rules
+select = ["E", "F", "I", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+
+[tool.pytest.ini_options]
+# Browser tests run explicitly after bundling the UI and starting the emulator.
+addopts = "--ignore=tests/e2e"
+pythonpath = ["."]
+testpaths = ["tests"]

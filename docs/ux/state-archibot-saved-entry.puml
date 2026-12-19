@@ -1,0 +1,12 @@
+@startuml state-archibot-saved-entry
+title Archibot saved entry states (UX-015 to UX-018; BR-006)
+[*] --> Viewing
+Viewing --> Editing : Edit
+Editing --> Viewing : Save changes
+Editing --> Viewing : Cancel
+Viewing --> ConfirmDelete : Delete
+ConfirmDelete --> Viewing : Cancel
+ConfirmDelete --> Deleted : Confirm delete
+Deleted --> [*]
+note right of Deleted : Permanent: no undo, no auto-expiry
+@enduml

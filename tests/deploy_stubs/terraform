@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+import sys, json, os
+a = sys.argv[1:]
+st = os.environ["SIM_STATE"]; sc = json.load(open(st + "/scenario.json"))
+open(os.environ["SIM_CALLS"], "a").write("terraform " + " ".join(a) + " (cwd=%s)\n" % os.path.relpath(os.getcwd(), os.environ["GITHUB_WORKSPACE"]))
+if a[0] == "init":
+    assert any(x.startswith("-backend-config=") for x in a)
+    f = [x.split("=",1)[1] for x in a if x.startswith("-backend-config=")][0]
+    assert os.path.exists(f), f
+    sys.exit(0)
+if a[0] == "plan":
+    out = [x.split("=",1)[1] for x in a if x.startswith("-out=")]
+    if "-detailed-exitcode" in a: sys.exit(sc.get("drift_rc", 0))
+    vf = [x.split("=",1)[1] for x in a if x.startswith("-var-file=")][0]
+    json.dump(json.load(open(vf)), open(st + "/tfvars_seen.json", "w"))
+    open(out[0], "w").write("PLAN")
+    sys.exit(1 if sc.get("fail") == "plan" else 0)
+if a[0] == "show":
+    assert "-json" in a and os.path.exists(a[-1])
+    print(open(st + "/plan.json").read() if os.path.exists(st + "/plan.json") else json.dumps({"format_version": "1.2", "resource_changes": []})); sys.exit(0)
+if a[0] == "output":  # ADR-009: service_runtime
+    assert a[1:] == ["-json", "service_runtime"], a
+    print(json.dumps(sc.get("runtime", {"env": {"ASK_TOP_K": "8", "ALLOWED_PRINCIPALS": "o@x.com,d@y.com"}, "secrets": {}})))
+    sys.exit(0)
+if a[0] == "apply":
+    assert not any(x.startswith("-var") for x in a), a
+    assert os.path.exists(a[-1]) and open(a[-1]).read() == "PLAN", a
+    sys.exit(1 if sc.get("fail") == "apply" else 0)
+sys.exit(99)

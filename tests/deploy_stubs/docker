@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+import sys, json, os
+a = sys.argv[1:]
+st = os.environ["SIM_STATE"]; sc = json.load(open(st + "/scenario.json"))
+open(os.environ["SIM_CALLS"], "a").write("docker " + " ".join(a) + "\n")
+if a[:3] == ["buildx", "imagetools", "create"]:  # prod promotion: copy by digest, never build
+    if sc.get("fail") == "copy": sys.exit(1)
+    src = a[-1]; assert "@sha256:" in src and "--tag" in a, a
+    json.dump({"ref": a[a.index("--tag") + 1], "digest": sc.get("copied_digest", src.split("@")[1])}, open(st + "/copied.json", "w"))
+    sys.exit(0)
+assert a[:2] == ["buildx", "build"] and "--push" in a
+import subprocess  # the build context's checked-out commit: what is really being built
+head = subprocess.run(["git", "-C", a[-1], "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+open(os.environ["SIM_CALLS"], "a").write("build-context=%s head=%s\n" % (a[-1], head))
+mf = a[a.index("--metadata-file") + 1]
+d = sc.get("digest", "ok")
+if d == "ok": json.dump({"containerimage.digest": "sha256:" + "a" * 64, "image.name": "x"}, open(mf, "w"))
+elif d == "missing": json.dump({"image.name": "x"}, open(mf, "w"))
+elif d == "tagged": json.dump({"containerimage.digest": "latest"}, open(mf, "w"))
+if sc.get("fail") == "build": sys.exit(1)

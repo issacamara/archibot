@@ -1,0 +1,31 @@
+@startuml sequence-deploy-env-roll
+title Deploy dev: Terraform apply leaves the service template alone, the candidate carries image and env (ADR-006, ADR-009)
+participant "Deploy dev workflow" as WF
+participant "Terraform (infra/app)" as TF
+participant "Cloud Run service archivist" as SVC
+participant "Candidate revision (cand-sha7)" as CAND
+participant "Smoke (IAP)" as SMK
+
+== Apply: env ignored, no template update, no 409 ==
+WF -> TF : plan -out, destroy guard
+WF -> TF : apply saved plan
+TF -> SVC : no template change (env, image, revision ignored)
+TF --> WF : job env updated, service untouched
+WF -> TF : plan -detailed-exitcode (drift must be 0)
+
+== Roll: image and env together, no traffic ==
+WF -> SVC : pin traffic to serving revision
+WF -> TF : output -json service_runtime
+WF -> SVC : run deploy digest --no-traffic --tag cand-sha7 --env-vars-file --set-secrets
+SVC --> CAND : new revision (image + env)
+WF -> CAND : env-matches (revision env vs service_runtime)
+alt env differs
+  WF --> WF : fail, traffic stays on previous revision
+end
+WF -> SMK : smoke candidate URL
+alt smoke passes
+  WF -> SVC : update-traffic candidate=100
+else smoke fails
+  WF --> WF : fail, no traffic moved
+end
+@enduml

@@ -1,0 +1,81 @@
+"""Run the production ASGI app on a loopback socket with deterministic models."""
+
+import json
+import os
+import socket
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+import uvicorn
+
+from archibot.api import Settings, create_app
+from archibot.models import ModelClient
+from tests.fakes import EMBED, FALLBACK, PRIMARY, FakeClock, FakeTransport
+from tests.index.test_retrieval import make_store, unit
+
+OWNER = "owner@example.com"
+CITED = {
+    "status": "answered_full",
+    "answer": "A grounded answer.",
+    "chunk_ids": ["c00000"],
+}
+
+
+@pytest.fixture
+def live(monkeypatch):
+    assert os.environ.get("FIRESTORE_EMULATOR_HOST"), "Start the Firestore emulator"
+    assert Path("web/dist/index.html").is_file(), "Build the web UI before running E2E"
+    from google.cloud import firestore
+
+    project = f"archibot-e2e-{uuid4().hex[:12]}"
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", project)
+    db = firestore.Client(project=project)
+    entries = db.collection("entries")
+    clock = FakeClock()
+    transport = FakeTransport({EMBED: [[unit(0)]], PRIMARY: [json.dumps(CITED)]})
+    app = create_app(
+        Settings(frozenset({OWNER})),
+        store=make_store([unit(0)]),
+        embedding_model=EMBED,
+        embedding_dims=4,
+        model_client=ModelClient(transport, PRIMARY, FALLBACK, EMBED, now=clock),
+    )
+    config = uvicorn.Config(app, host="127.0.0.1", log_level="warning")
+    server = uvicorn.Server(config)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]})
+        thread.start()
+        try:
+            deadline = time.monotonic() + 10
+            while not server.started:
+                assert thread.is_alive() and time.monotonic() < deadline, (
+                    "ASGI startup failed"
+                )
+                time.sleep(0.02)
+            yield SimpleNamespace(
+                url=f"http://127.0.0.1:{sock.getsockname()[1]}",
+                entries=entries,
+                transport=transport,
+                clock=clock,
+                cap=app.state.cap,
+            )
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)
+            db.close()
+            assert not thread.is_alive(), "ASGI server did not stop"
+
+
+@pytest.fixture
+def ui(page, live):
+    page.set_extra_http_headers(
+        {"X-Goog-Authenticated-User-Email": f"accounts.google.com:{OWNER}"}
+    )
+    page.add_init_script(path="web/node_modules/axe-core/axe.min.js")
+    page.goto(live.url)
+    return page

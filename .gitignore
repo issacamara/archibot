@@ -1,0 +1,33 @@
+.venv/
+.worktrees/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+*.tfstate
+*.tfstate.*
+.terraform/
+
+# Stack-neutral defaults. Architecture approval must review this list for the chosen stack
+# (for example build/, dist/, *.egg-info/, node_modules/, target/) and add what it needs.
+.DS_Store
+build/
+dist/
+*.egg-info/
+node_modules/
+
+# Stack (SAD CI and delivery): Python, Vite/React, Terraform
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+web/dist/
+coverage/
+*.tsbuildinfo
+.vite/
+tfplan
+*.tfvars
+!*.tfvars.example
+test-results/
+playwright-report/
+.archify/

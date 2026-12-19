@@ -1,0 +1,36 @@
+@startuml activity-archibot-answer-and-save
+title Archibot core activity: ask, answer, verify, keep (BR-001 to BR-016)
+start
+:Owner submits question or scenario\n(private link, no sign-in; RK-A);
+if (In the owned DAMA-DMBOK2 PDF scope?) then (no)
+  :Say it is out of scope and answer nothing;\nno outside knowledge (BR-007);
+  stop
+endif
+if (Scenario and a missing fact matters?) then (yes)
+  :Ask one focused clarification\nBEFORE retrieval (BR-004);
+  :Owner answers;
+endif
+:Retrieve passages;
+note right: A question spanning several knowledge areas\ncites each area
+if (Passage found?) then (no)
+  :Say so and answer nothing;\nno invented citation (BR-002);
+  stop
+endif
+if (Book fully supports answer?) then (yes)
+  :Answer with chapter, section heading\nand page number (BR-002);
+else (partial)
+  :State what is supported and what is left open (BR-005);
+  if (Book gives no sequence or selection rule?) then (yes)
+    :Say so; never present a plausible action\nas a DAMA recommendation (BR-013);
+  endif
+endif
+:Owner checks cited passage and judges result (BR-010);
+if (Owner selects answer to keep?) then (yes)
+  :Save question, answer, citation (BR-006);
+  :Entry kept until the owner deletes it;
+  note right: Later, the owner may edit or delete any entry.\nDelete is permanent: no undo, no auto-expiry.
+else (no)
+  :Nothing is retained;
+endif
+stop
+@enduml

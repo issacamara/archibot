@@ -1,0 +1,5 @@
+{
+  "repository": "https://github.com/issacamara/software-factory",
+  "revision": "a0b00b49b3438a60741c8563c424a0982c2e6a67",
+  "deployment_target": "gcp"
+}

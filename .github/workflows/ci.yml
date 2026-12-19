@@ -1,0 +1,215 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [development, 'epic/**', main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: npm --prefix web ci
+      - run: npm --prefix web run lint
+      - run: npm --prefix web run format:check
+
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm --prefix web ci
+      - run: npm --prefix web run typecheck
+      - name: Contract drift check
+        run: |
+          npm --prefix web run gen:api
+          git diff --exit-code
+
+  test:
+    runs-on: ubuntu-24.04
+    env:
+      FIRESTORE_EMULATOR_HOST: 127.0.0.1:8080
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Start Firestore emulator
+        run: |
+          set -euo pipefail
+          docker run -d --name firestore -p 8080:8080 \
+            gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators \
+            gcloud emulators firestore start --host-port=0.0.0.0:8080
+          for _ in $(seq 1 60); do
+            curl -fs http://127.0.0.1:8080 >/dev/null && exit 0
+            sleep 2
+          done
+          docker logs firestore
+          exit 1
+      - run: uv sync --frozen
+      - run: uv run pytest
+      - run: npm --prefix web ci
+      - run: npm --prefix web test -- --run
+      - run: npm --prefix web run build
+      - name: Chromium end-to-end and accessibility tests
+        run: |
+          uv run --frozen --with-requirements tests/e2e/requirements.txt playwright install --with-deps chromium
+          uv run --frozen --with-requirements tests/e2e/requirements.txt pytest tests/e2e --browser chromium --tracing retain-on-failure --junitxml=playwright-report/results.xml
+      - name: Upload Playwright results and failure traces
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: error
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm --prefix web ci
+      - run: npm --prefix web run build
+      - name: Bundle size report (initial JS gzip, limit 200 KB)
+        run: |
+          python3 - <<'PY'
+          import gzip, pathlib, re, sys
+          dist = pathlib.Path("web/dist")
+          html = (dist / "index.html").read_text()
+          srcs = re.findall(r'<(?:script|link)[^>]*(?:src|href)="([^"]+\.js)"', html)
+          total = 0
+          for s in sorted(set(srcs)):
+              n = len(gzip.compress((dist / s.lstrip("/")).read_bytes()))
+              print(f"{s}: {n} bytes gzip")
+              total += n
+          print(f"initial JS total: {total} bytes gzip (limit 200000)")
+          sys.exit(1 if total > 200000 or not srcs else 0)
+          PY
+      - name: Docker build
+        if: hashFiles('Dockerfile') != ''
+        run: docker build -t archibot:ci .
+      # Unit tests run with the dev group, so they cannot see a dev-only import in
+      # runtime code (#47). Run the built image: import every module and translate
+      # real SDK and httpx2 errors with the production dependency set.
+      - name: Image check, imports and provider error translation
+        if: hashFiles('Dockerfile') != ''
+        run: |
+          docker run --rm -i archibot:ci python - <<'PY'
+          import importlib
+          import pkgutil
+
+          import archibot
+
+          for m in pkgutil.iter_modules(archibot.__path__):
+              importlib.import_module(f"archibot.{m.name}")
+
+          import httpx2
+          from google.genai import errors
+
+          from archibot import models
+
+          def body(code, status):
+              return {"error": {"code": code, "status": status, "message": "x"}}
+
+          cases = [
+              (httpx2.ConnectError("x"), "server"),
+              (httpx2.ReadError("x"), "server"),
+              (httpx2.WriteError("x"), "server"),
+              (httpx2.TimeoutException("x"), "timeout"),
+              (errors.ClientError(429, body(429, "RESOURCE_EXHAUSTED")), "rate"),
+              (errors.ServerError(503, body(503, "UNAVAILABLE")), "server"),
+          ]
+          for exc, kind in cases:
+              got = models._translate(exc)
+              assert isinstance(got, models.ModelFailure) and got.kind == kind, (exc, got)
+          rej = models._translate(errors.ClientError(400, body(400, "INVALID_ARGUMENT")))
+          assert isinstance(rej, models.Rejected), rej
+          print("image check ok")
+          PY
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: uv sync --frozen
+      - run: uv run pip-audit
+      - run: npm --prefix web ci
+      - run: npm --prefix web audit --audit-level=high
+      - name: Trivy config scan
+        if: hashFiles('infra/**') != ''
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: infra
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+      - name: Docker build for image scan
+        if: hashFiles('Dockerfile') != ''
+        run: docker build -t archibot:ci .
+      - name: Trivy image scan
+        if: hashFiles('Dockerfile') != ''
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: archibot:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+  terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+      - name: fmt, validate and tflint
+        if: hashFiles('infra/**') != ''
+        run: |
+          set -euo pipefail
+          terraform fmt -check -recursive infra
+          for dir in infra/*/; do
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+            tflint --chdir "$dir"
+          done
+      - name: Variable boundary tests (offline, mock providers)
+        if: hashFiles('infra/app/tests/*.tftest.hcl') != ''
+        run: |
+          set -euo pipefail
+          terraform -chdir=infra/app init -backend=false -input=false
+          terraform -chdir=infra/app test

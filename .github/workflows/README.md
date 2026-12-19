@@ -1,0 +1,9 @@
+# Project workflows
+
+The branch-cleanup workflow is administrative: once present on the default branch, it removes eligible unchanged source branches after same-repository pull requests merge into development. It preserves main, development, branches with new commits and branches used as head or base by open pull requests. Issue PRs target their epic branch, and Implementation safely removes their temporary remote branches and detached worktrees after GitHub confirms the merge. Verify cleanup and perform it safely when the workflow is unavailable or fails.
+
+After architecture approval, add real GitHub Actions jobs for tests, lint, build and security scanning using the selected stack. Set triggers, permissions and required check names. Run PR checks for issue PRs into `epic/*` and epic PRs into `development`. Implement development and main deployment workflows for the selected target, following the approved verification, failure-handling and rollback design. Update branch protections to require the actual checks.
+
+The issue-labels workflow runs `scripts/check_labels.py` on each issue change and fails when the phase, type, complexity or lane labels break the operating guide's rules. Run `scripts/check_gate.py` before every merge to confirm the human decision matches the current PR head.
+
+The repository-checks workflow lints every workflow file with a pinned, checksum-verified actionlint release and fails when build output or tool artifacts are tracked. Keep both jobs, update the actionlint version together with its published sha256, and require the `workflow-lint` and `tracked-build-output` checks in branch rules. The issue-labels workflow only runs from the default branch, so promote the setup to main (see `docs/operating-guide.md`) and run `bash scripts/setup_labels.sh` before relying on it.

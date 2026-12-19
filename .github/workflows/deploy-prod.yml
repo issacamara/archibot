@@ -1,0 +1,349 @@
+name: Deploy prod
+
+# Promote, never rebuild (ADR-005, ADR-006, SAD "CI and delivery"): the development commit is HEAD^2 of the
+# promotion merge, its image digest is copied from the dev to the prod Artifact Registry, the candidate is
+# smoked through IAP and only then does traffic move. Runs only on main: the prod deployer SA is pinned to that
+# ref in infra/bootstrap. Logic lives in scripts/deploy_prod.py and scripts/deploy_dev.py (unit-tested in
+# tests/test_deploy_prod.py, live path with stub binaries in tests/test_deploy_prod_live.py).
+# Emergency hotfix (operating guide): workflow_dispatch on main with hotfix_commit builds that commit once into the
+# prod registry instead of promoting a dev image; everything after the image is the same guarded path.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      hotfix_commit:
+        description: 'Emergency hotfix only: full 40-character SHA of a commit already merged into main. Leave empty to re-run a promotion.'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+# One deployment at a time; a running apply is never cancelled (it would leave a state lock behind).
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy-prod
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: prod
+    # The only job in this repository that federates to the prod project as the deployer SA.
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      dev_commit: ${{ steps.dev.outputs.dev_commit }}
+      hotfix_commit: ${{ steps.hotfixcheck.outputs.hotfix_commit }}
+      digest: ${{ steps.copy.outputs.digest || steps.hotfix.outputs.digest }}
+      revision: ${{ steps.candidate.outputs.revision }}
+      previous_revision: ${{ steps.prev.outputs.revision }}
+      candidate_url: ${{ steps.candidate.outputs.url }}
+    env:
+      TF_IN_AUTOMATION: '1'
+      TF_INPUT: '0'
+      TF_ENV: prod
+      # Single source for the region: also passed to Terraform below, so a `region` in EXTRA_VARS cannot diverge.
+      REGION: europe-west1
+      SERVICE: archivist
+      JOB: archivist-ingest
+      # Repository variables (not secrets); names follow terraform-plan.yml (<ENV>_GCP_*, <ENV>_OWNER_EMAIL).
+      GCP_WIF_PROVIDER: ${{ vars.PROD_GCP_WIF_PROVIDER }}
+      GCP_DEPLOYER_SA: ${{ vars.PROD_GCP_DEPLOYER_SA }}
+      GCP_PROJECT_ID: ${{ vars.PROD_GCP_PROJECT_ID }}
+      OWNER_EMAIL: ${{ vars.PROD_OWNER_EMAIL }}
+      # Source of the promotion: the dev project's registry (the dev deploy workflow already uses this variable).
+      DEV_PROJECT_ID: ${{ vars.DEV_GCP_PROJECT_ID }}
+      # Public OAuth client ID of the IAP client: the ID-token audience for the smoke test and an infra/app input.
+      IAP_OAUTH_CLIENT_ID: ${{ vars.PROD_IAP_OAUTH_CLIENT_ID }}
+      # 'true' only after the owner added the secret versions (staged apply, README).
+      SECRETS_READY: ${{ vars.PROD_SECRETS_READY }}
+      EXTRA_VARS: ${{ vars.PROD_TF_EXTRA_VARS }}
+      # Untrusted input: only ever used through the environment and validated before any other use.
+      HOTFIX_COMMIT: ${{ inputs.hotfix_commit }}
+    steps:
+      # Promotion: two commits deep (HEAD and both parents of the merge). Hotfix: full history, to prove
+      # the commit is an ancestor of main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ env.HOTFIX_COMMIT == '' && 2 || 0 }}
+          persist-credentials: false
+
+      # First step after checkout and before any GCP step: a squash, rebase or plain push has no HEAD^2, and
+      # main's tree must equal the development tree.
+      - name: Resolve development commit (HEAD^2)
+        id: dev
+        if: env.HOTFIX_COMMIT == ''
+        run: python3 scripts/deploy_prod.py dev-commit
+
+      # Hotfix counterpart, same position: a 40-hex SHA that is an ancestor of main's HEAD, else nothing runs.
+      - name: Validate hotfix commit
+        id: hotfixcheck
+        if: env.HOTFIX_COMMIT != ''
+        run: python3 scripts/deploy_prod.py hotfix-commit
+
+      - name: Check configuration
+        id: cfg
+        run: |
+          set -euo pipefail
+          python3 scripts/deploy_prod.py check-config >/dev/null 2>"$RUNNER_TEMP/cfg.err"
+          cat "$RUNNER_TEMP/cfg.err"
+          if grep -q '^configured=false' "$GITHUB_OUTPUT"; then
+            msg="SKIPPED: nothing was applied or deployed to prod. $(cat "$RUNNER_TEMP/cfg.err") The owner has not applied infra/bootstrap for prod or has not recorded its outputs yet (README, Deploy prod workflow)."
+            echo "::warning title=Deploy prod skipped::$msg"
+            printf '### Deploy prod\n\n> **%s**\n' "$msg" >> "$GITHUB_STEP_SUMMARY"
+          elif grep -q '^deploy=false' "$GITHUB_OUTPUT"; then
+            msg="Terraform will be applied, but no image is promoted or deployed: PROD_SECRETS_READY is not 'true' or PROD_IAP_OAUTH_CLIENT_ID is unset (staged first deploy, README)."
+            echo "::warning title=Deploy prod: apply only::$msg"
+            printf '### Deploy prod\n\n> **%s**\n' "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        if: steps.cfg.outputs.configured == 'true'
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOYER_SA }}
+          create_credentials_file: true
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        if: steps.cfg.outputs.configured == 'true'
+        with:
+          terraform_wrapper: false
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        if: steps.cfg.outputs.configured == 'true'
+
+      # Read-only, before anything is applied: the dev image of the promoted commit must exist AND carry the
+      # verified-<commit> tag that deploy-dev adds after smoke and traffic shift (sha-<commit> alone is not enough).
+      - name: Look up the dev image digest
+        id: devdigest
+        if: steps.cfg.outputs.deploy == 'true' && env.HOTFIX_COMMIT == ''
+        env:
+          DEV_COMMIT: ${{ steps.dev.outputs.dev_commit }}
+        run: |
+          set -euo pipefail
+          src="${REGION}-docker.pkg.dev/${DEV_PROJECT_ID}/archivist/archivist"
+          if ! gcloud artifacts docker images describe "${src}:verified-${DEV_COMMIT}" --project "$DEV_PROJECT_ID" --format=json > "$RUNNER_TEMP/dev-image.json"; then
+            if gcloud artifacts docker images describe "${src}:sha-${DEV_COMMIT}" --project "$DEV_PROJECT_ID" --format=json > /dev/null; then
+              echo "::error::The dev image of ${DEV_COMMIT} exists only as sha-${DEV_COMMIT}: it was never marked verified-${DEV_COMMIT} (its dev deploy has not finished, failed smoke or rolled back). Wait for or fix the dev deploy of that exact commit, then re-run."
+            else
+              echo "::error::No dev image for ${DEV_COMMIT}: the dev deploy of that exact development tip has not built it (yet). Wait for it, then re-run."
+            fi
+            exit 1
+          fi
+          python3 scripts/deploy_prod.py image-digest "$RUNNER_TEMP/dev-image.json" >/dev/null
+          echo "src=${src}" >> "$GITHUB_OUTPUT"
+
+      - name: Terraform plan with destroy guard
+        if: steps.cfg.outputs.configured == 'true'
+        working-directory: infra/app
+        run: |
+          set -euo pipefail
+          extra="${EXTRA_VARS:-}"
+          [ -n "$extra" ] || extra='{}'
+          sr=false
+          [ "$SECRETS_READY" = "true" ] && sr=true
+          jq -n --argjson extra "$extra" --arg p "$GCP_PROJECT_ID" --arg e "$TF_ENV" --arg o "$OWNER_EMAIL" \
+            --arg c "${IAP_OAUTH_CLIENT_ID:-}" --argjson s "$sr" --arg r "$REGION" \
+            '$extra + {project_id: $p, environment: $e, owner_email: $o, iap_oauth_client_id: $c, secrets_ready: $s, region: $r}' \
+            > "$RUNNER_TEMP/apply.tfvars.json"
+          terraform init -backend-config="env/${TF_ENV}.backend.hcl" -input=false
+          terraform plan -input=false -lock-timeout=300s -out="$RUNNER_TEMP/tfplan" \
+            -var-file="$RUNNER_TEMP/apply.tfvars.json"
+          terraform show -json "$RUNNER_TEMP/tfplan" > "$RUNNER_TEMP/plan.json"
+          python3 "$GITHUB_WORKSPACE/scripts/deploy_dev.py" guard-plan "$RUNNER_TEMP/plan.json"
+
+      - name: Terraform apply (the saved plan)
+        if: steps.cfg.outputs.configured == 'true'
+        working-directory: infra/app
+        run: terraform apply -input=false -lock-timeout=300s "$RUNNER_TEMP/tfplan"
+
+      - name: Drift check (plan -detailed-exitcode)
+        id: drift
+        if: steps.cfg.outputs.configured == 'true'
+        working-directory: infra/app
+        run: |
+          set +e
+          terraform plan -input=false -lock-timeout=300s -detailed-exitcode -var-file="$RUNNER_TEMP/apply.tfvars.json"
+          rc=$?
+          set -e
+          echo "exit=$rc" >> "$GITHUB_OUTPUT"
+          [ "$rc" -eq 0 ] || echo "::error::Drift check exit $rc (0 = no drift, 1 = error, 2 = pending changes)"
+          exit "$rc"
+
+      # ADR-009: Terraform no longer owns the service env after creation; the candidate below rolls it from this output.
+      - name: Read the service runtime (Terraform output)
+        if: steps.cfg.outputs.deploy == 'true'
+        working-directory: infra/app
+        run: terraform output -json service_runtime > "$RUNNER_TEMP/service_runtime.json"
+
+      # The prod registry exists only after the apply above. Copy by digest; never build. The copy must
+      # carry the same digest as the dev image, otherwise nothing is deployed.
+      - name: Copy the dev digest to the prod registry
+        id: copy
+        if: steps.cfg.outputs.deploy == 'true' && env.HOTFIX_COMMIT == ''
+        env:
+          DEV_COMMIT: ${{ steps.dev.outputs.dev_commit }}
+          SRC: ${{ steps.devdigest.outputs.src }}
+          SRC_DIGEST: ${{ steps.devdigest.outputs.digest }}
+        run: |
+          set -euo pipefail
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          repo="${REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/archivist/archivist"
+          docker buildx imagetools create --prefer-index=false --tag "${repo}:sha-${DEV_COMMIT}" "${SRC}@${SRC_DIGEST}"
+          gcloud artifacts docker images describe "${repo}:sha-${DEV_COMMIT}" --project "$GCP_PROJECT_ID" --format=json > "$RUNNER_TEMP/prod-image.json"
+          python3 scripts/deploy_prod.py image-digest "$RUNNER_TEMP/prod-image.json" >/dev/null
+          python3 scripts/deploy_prod.py same-digest "$SRC_DIGEST" "$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT" | tail -n1)"
+          echo "repo=${repo}" >> "$GITHUB_OUTPUT"
+
+      # Hotfix only: no dev image exists. Build the commit once, with the deploy-dev build command, straight into
+      # the prod registry (exists after the apply), from a separate worktree so main's Terraform and scripts stay.
+      - name: Build the hotfix commit into the prod registry
+        id: hotfix
+        if: steps.cfg.outputs.deploy == 'true' && env.HOTFIX_COMMIT != ''
+        env:
+          HOTFIX: ${{ steps.hotfixcheck.outputs.hotfix_commit }}
+        run: |
+          set -euo pipefail
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          repo="${REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/archivist/archivist"
+          git worktree add --detach "$RUNNER_TEMP/hotfix-src" "$HOTFIX"
+          docker buildx build --push --provenance=false \
+            --build-arg "BUILD_SHA=${HOTFIX}" \
+            --tag "${repo}:sha-${HOTFIX}" \
+            --label "org.opencontainers.image.revision=${HOTFIX}" \
+            --metadata-file "$RUNNER_TEMP/build.json" "$RUNNER_TEMP/hotfix-src"
+          python3 scripts/deploy_dev.py parse-digest "$RUNNER_TEMP/build.json" >/dev/null
+          echo "repo=${repo}" >> "$GITHUB_OUTPUT"
+
+      - name: Record serving revision and pin traffic to it
+        id: prev
+        if: steps.cfg.outputs.deploy == 'true'
+        env:
+          REPO: ${{ steps.copy.outputs.repo || steps.hotfix.outputs.repo }}
+        run: |
+          set -euo pipefail
+          gcloud run services describe "$SERVICE" --region "$REGION" --project "$GCP_PROJECT_ID" --format=json > "$RUNNER_TEMP/before.json"
+          python3 scripts/deploy_dev.py serving-revision "$RUNNER_TEMP/before.json" >/dev/null
+          prev="$(sed -n 's/^revision=//p' "$GITHUB_OUTPUT" | tail -n1)"
+          # First deploy is decided from the image of the SERVING revision, never the service template
+          # (a failed earlier attempt already replaced the template with its candidate).
+          gcloud run revisions describe "$prev" --region "$REGION" --project "$GCP_PROJECT_ID" --format=json > "$RUNNER_TEMP/serving.json"
+          python3 scripts/deploy_dev.py first-deploy "$RUNNER_TEMP/serving.json" "$REPO" >/dev/null
+          # Pin first, so the --no-traffic deploy can never shift traffic by following "latest".
+          gcloud run services update-traffic "$SERVICE" --region "$REGION" --project "$GCP_PROJECT_ID" --to-revisions="${prev}=100"
+
+      - name: Deploy candidate revision (no traffic)
+        id: candidate
+        if: steps.cfg.outputs.deploy == 'true'
+        env:
+          IMAGE: ${{ steps.copy.outputs.repo || steps.hotfix.outputs.repo }}@${{ steps.copy.outputs.digest || steps.hotfix.outputs.digest }}
+        run: |
+          set -euo pipefail
+          tag="cand-${GITHUB_SHA:0:7}"
+          # Env and secret references replace the full set on the candidate (ADR-009); file because ALLOWED_PRINCIPALS has a comma.
+          # render-env prints exactly one line, secrets=<flag>; take it from stdout, not from the shared $GITHUB_OUTPUT.
+          rendered="$(python3 scripts/deploy_dev.py render-env "$RUNNER_TEMP/service_runtime.json" "$RUNNER_TEMP/env.yaml")"
+          secrets="${rendered#secrets=}"
+          if [ -n "$secrets" ]; then secret_flag=(--set-secrets "$secrets"); else secret_flag=(--clear-secrets); fi
+          gcloud run deploy "$SERVICE" --image "$IMAGE" --region "$REGION" --project "$GCP_PROJECT_ID" \
+            --no-traffic --tag "$tag" --env-vars-file "$RUNNER_TEMP/env.yaml" "${secret_flag[@]}" --quiet
+          gcloud run services describe "$SERVICE" --region "$REGION" --project "$GCP_PROJECT_ID" --format=json > "$RUNNER_TEMP/after.json"
+          echo "revision=$(jq -r '.status.latestCreatedRevisionName' "$RUNNER_TEMP/after.json")" >> "$GITHUB_OUTPUT"
+          python3 scripts/deploy_dev.py candidate-url "$RUNNER_TEMP/after.json" "$tag" >/dev/null
+
+      # ADR-009 gate: the candidate must carry exactly Terraform's env before any smoke or traffic.
+      - name: Candidate environment matches Terraform
+        id: envmatch
+        if: steps.cfg.outputs.deploy == 'true'
+        env:
+          REVISION: ${{ steps.candidate.outputs.revision }}
+        run: |
+          set -euo pipefail
+          gcloud run revisions describe "$REVISION" --region "$REGION" --project "$GCP_PROJECT_ID" --format=json > "$RUNNER_TEMP/candidate-rev.json"
+          python3 scripts/deploy_dev.py env-matches "$RUNNER_TEMP/service_runtime.json" "$RUNNER_TEMP/candidate-rev.json"
+
+      # ID token for the IAP audience (the OAuth client ID), issued to the deployer SA through WIF
+      # (Cloud Run IAP programmatic access). Verified only on the first real run (SAD, ADR-006).
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        id: idtoken
+        if: steps.cfg.outputs.deploy == 'true'
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOYER_SA }}
+          token_format: id_token
+          id_token_audience: ${{ env.IAP_OAUTH_CLIENT_ID }}
+          id_token_include_email: true
+          create_credentials_file: false
+          export_environment_variables: false
+
+      - name: Smoke candidate through IAP
+        id: smoke
+        if: steps.cfg.outputs.deploy == 'true'
+        env:
+          SMOKE_TOKEN: ${{ steps.idtoken.outputs.id_token }}
+          CANDIDATE_URL: ${{ steps.candidate.outputs.url }}
+          FIRST_DEPLOY: ${{ steps.prev.outputs.first_deploy }}
+        run: |
+          set -euo pipefail
+          flag=""
+          [ "$FIRST_DEPLOY" = "true" ] && flag="--first-deploy"
+          python3 scripts/deploy_dev.py smoke "$CANDIDATE_URL" $flag
+
+      - name: Shift traffic to the candidate
+        id: shift
+        if: steps.cfg.outputs.deploy == 'true'
+        env:
+          REVISION: ${{ steps.candidate.outputs.revision }}
+          IMAGE: ${{ steps.copy.outputs.repo || steps.hotfix.outputs.repo }}@${{ steps.copy.outputs.digest || steps.hotfix.outputs.digest }}
+        run: |
+          set -euo pipefail
+          gcloud run services update-traffic "$SERVICE" --region "$REGION" --project "$GCP_PROJECT_ID" --to-revisions="${REVISION}=100"
+          gcloud run jobs update "$JOB" --image "$IMAGE" --region "$REGION" --project "$GCP_PROJECT_ID" --quiet
+
+      # Smoke failure never reaches here (no traffic moved). This covers a failure while or after shifting.
+      - name: Roll back traffic to the previous revision
+        if: failure() && steps.shift.outcome != 'skipped' && steps.prev.outputs.revision != ''
+        env:
+          PREVIOUS: ${{ steps.prev.outputs.revision }}
+        run: |
+          gcloud run services update-traffic "$SERVICE" --region "$REGION" --project "$GCP_PROJECT_ID" --to-revisions="${PREVIOUS}=100"
+
+      - name: Job summary
+        if: always() && steps.cfg.outputs.configured == 'true'
+        env:
+          DEV_COMMIT: ${{ steps.dev.outputs.dev_commit }}
+          HOTFIX: ${{ steps.hotfixcheck.outputs.hotfix_commit }}
+          DIGEST: ${{ steps.copy.outputs.digest || steps.hotfix.outputs.digest }}
+          REVISION: ${{ steps.candidate.outputs.revision }}
+          PREVIOUS: ${{ steps.prev.outputs.revision }}
+          FIRST_DEPLOY: ${{ steps.prev.outputs.first_deploy }}
+          SMOKE: ${{ steps.smoke.outcome }}
+          SHIFT: ${{ steps.shift.outcome }}
+          DRIFT: ${{ steps.drift.outputs.exit }}
+        run: |
+          set -euo pipefail
+          models="n/a"
+          [ -f "$RUNNER_TEMP/after.json" ] && models="$(python3 scripts/deploy_dev.py model-ids "$RUNNER_TEMP/after.json")"
+          {
+            echo "### Deploy prod"
+            echo
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| Promotion commit (main) | \`${GITHUB_SHA}\` |"
+            echo "| Development commit (HEAD^2) | \`${DEV_COMMIT:-n/a}\` |"
+            echo "| Hotfix commit (built once into prod) | \`${HOTFIX:-n/a}\` |"
+            echo "| Image digest (copied from dev, or built for a hotfix) | \`${DIGEST:-not promoted}\` |"
+            echo "| Candidate revision | \`${REVISION:-none}\` |"
+            echo "| Previous revision | \`${PREVIOUS:-none}\` |"
+            echo "| First deploy (503 smoke exception) | ${FIRST_DEPLOY:-n/a} |"
+            echo "| Smoke | ${SMOKE:-skipped} |"
+            echo "| Traffic shift | ${SHIFT:-skipped} |"
+            echo "| Drift check exit code | ${DRIFT:-not run} |"
+            echo "| Models | \`${models}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"

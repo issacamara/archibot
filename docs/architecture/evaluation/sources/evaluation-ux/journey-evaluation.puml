@@ -1,0 +1,19 @@
+@startuml
+start
+:Open Evaluation;
+if (Has a run to resume?) then (yes)
+  :Open saved run;
+else (no)
+  :Select questions;
+endif
+if (Run pending questions?) then (yes)
+  :Generate answers using Ask;
+endif
+:Verify responses against cited passages;
+:Record verdicts and notes;
+:Inspect outcome counts;
+if (Choose Save run?) then (yes)
+  :Store the run and its current progress;
+endif
+stop
+@enduml

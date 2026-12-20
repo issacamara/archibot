@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "f366ab58-fcf1-4a52-a4b1-386b5bc9ee00",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/private/tmp/archibot-eval-v2/docs/architecture/evaluation/component-evaluation.archify.json",
+  "output": "/private/tmp/archibot-eval-v2/docs/architecture/evaluation/component-evaluation.archify.html",
+  "specification": {
+    "sha256": "cce04471d1837dcad92998bf92f2430591d808c4b3d7e962074b82a86a84935e",
+    "bytes": 1536
+  },
+  "artifact": {
+    "sha256": "82cb9d642c31852e97a72644681fffc29e9a7a339504c290abbef5bac1402009",
+    "bytes": 755471
+  }
+}

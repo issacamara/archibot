@@ -1,6 +1,6 @@
 # Evaluation scoring v2
 
-Draft for architecture review · Decisions 7–9 and 21–28
+Approved scoring · Decisions 7–9 and 21–28
 
 ## Automated scores
 

@@ -1,0 +1,26 @@
+@startuml
+actor Owner
+cloud "GCP environment" {
+ component IAP
+ node "Cloud Run API" as API
+ queue "Cloud Tasks" as Tasks
+ node "Private Cloud Run worker" as Worker
+ database Firestore
+ storage "GCS indexes" as GCS
+ component "Secret Manager" as Secrets
+}
+cloud OpenRouter
+Owner --> IAP
+IAP --> API
+API --> Tasks
+Tasks --> Worker : OIDC
+API --> Firestore
+Worker --> Firestore
+Worker --> Tasks
+Worker --> GCS
+API --> GCS
+API --> Secrets
+Worker --> Secrets
+Worker --> OpenRouter
+API --> OpenRouter
+@enduml

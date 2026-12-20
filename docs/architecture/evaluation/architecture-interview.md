@@ -1,6 +1,6 @@
 # Evaluation architecture interview
 
-Architecture v1 requires revision. The owner will review the revised design before orchestration.
+The owner approved all 28 decisions. See [approval and implementation details](README.md).
 
 ## 1. Execution location — confirmed
 

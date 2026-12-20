@@ -1,6 +1,6 @@
 # Archibot evaluation design v2
 
-Working draft for owner review · [Decision log](architecture-interview.md) · [Scoring rules](scoring-v2.md) · [Question bank](questions-v2.json)
+Approved architecture · [Decision log](architecture-interview.md) · [Scoring rules](scoring-v2.md) · [Question bank](questions-v2.json)
 
 ## What changes in the approved requirements and UX
 
@@ -28,6 +28,4 @@ Firestore tracks the shared UTC daily allowance of 200 generation and judging ca
 
 Use fixtures for all seven categories. Verify eligibility and fallback, no self-grading, evidence reconstruction after index rotation, no lost owner edits, no duplicate completed work, quota boundaries and resumption. Test cancellation during generation and judging, automatic saving, missing evidence, manual overrides and score thresholds. Verify worker-only invocation, owner-only data access and deletion of related data. Exercise the new flows from keyboard and mobile layouts.
 
-## Approval status
-
-This draft consolidates decisions 1–28. Revised contracts, deployment diagrams, UX artifacts and final architecture approval remain pending. The original browser-run contract is historical.
+See the [approved scope and delivery contract](README.md).

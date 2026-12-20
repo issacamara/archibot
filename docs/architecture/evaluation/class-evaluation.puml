@@ -1,0 +1,17 @@
+@startuml
+class Owner
+class Settings
+class Run
+class Item
+class Attempt
+class IndexVersion
+class Assessment
+class Review
+Owner "1" -- "1" Settings
+Owner "1" -- "*" Run
+Run "1" *-- "1..70" Item
+Run "*" --> "1" IndexVersion : pins
+Item "1" *-- "*" Attempt
+Item "1" *-- "*" Assessment
+Item "1" *-- "0..1" Review
+@enduml

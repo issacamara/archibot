@@ -1,0 +1,20 @@
+@startuml
+start
+if (Resume a saved run?) then (yes)
+  :Open saved responses and grades;
+else (no)
+  :Choose questions from the versioned bank;
+endif
+if (Process pending items?) then (yes)
+  :Generate answers through normal Ask behavior;
+  :Show responses, clarifications and service errors;
+endif
+:Verify available answers and record verdicts;
+:Review category and overall counts;
+if (Owner explicitly saves?) then (yes)
+  :Store responses, progress and review notes;
+else (no)
+  :Leave stored runs unchanged;
+endif
+stop
+@enduml

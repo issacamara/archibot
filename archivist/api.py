@@ -32,6 +32,7 @@ from pydantic import (
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from archivist import answer
+from archivist.evaluation import QuestionBank, load_bank
 from archivist.index import GcsStore, IndexState, Store, load_state
 from archivist.models import EMBEDDING_DIMS, Busy, ConfigError, ModelClient, from_env
 
@@ -280,6 +281,20 @@ def create_app(
     from archivist.entries import install  # late: entries imports this module
 
     install(app, entry_store, os.environ.get("GOOGLE_CLOUD_PROJECT"))
+
+    bank = load_bank()
+
+    @app.get("/api/evaluation/questions", response_model_exclude_none=True)
+    def evaluation_questions(request: Request) -> QuestionBank:
+        # Terraform allows one human and a deployment service account through IAP.
+        owners = {
+            email
+            for email in settings.allowed_principals
+            if not email.endswith(".gserviceaccount.com")
+        }
+        if owners != {_principal(request)}:
+            raise ApiError(403, "forbidden", "Only the owner can access evaluations.")
+        return bank
 
     @app.get("/health", include_in_schema=False)
     async def healthz(request: Request):

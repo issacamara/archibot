@@ -702,6 +702,47 @@ describe("unmount, hidden tab and timers", () => {
     expect(dirty.defaultPrevented).toBe(true);
   });
 
+  test("a note typed during a running save is still sent after leaving, on the fresh version", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const sent: { body: unknown; ifMatch: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        if (init.method === "PATCH") {
+          const body = JSON.parse(init.body as string);
+          sent.push({ body, ifMatch: (init.headers as Record<string, string>)["If-Match"] });
+          if (sent.length === 1) await gate;
+          return new Response(
+            JSON.stringify(
+              review({
+                verdict: body.verdict ?? "pass",
+                note: body.note ?? "",
+                version: sent.length,
+              }),
+            ),
+          );
+        }
+        if (url === ITEM) return new Response(JSON.stringify(fullItem()));
+        return new Response(JSON.stringify(detail(run(), SUMMARIES)));
+      }),
+    );
+    window.history.pushState(null, "", "/evaluations/run-1/items/Q01");
+    render(<App />);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await screen.findByRole("heading", { name: "Review Q01" });
+    await user.click(screen.getByLabelText("Pass"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.type(note(), "late"); // while the first save is still running
+    cleanup(); // leave the screen
+    release();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[0]).toEqual({ body: { verdict: "pass" }, ifMatch: '"0"' });
+    expect(sent[1]).toEqual({ body: { note: "late" }, ifMatch: '"1"' }); // the fresh ETag
+    await settle();
+    expect(sent).toHaveLength(2); // one request at a time, nothing repeated
+  });
+
   test("a save that finishes after unmount touches nothing", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));

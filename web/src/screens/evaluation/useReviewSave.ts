@@ -139,8 +139,7 @@ export function useReviewSave(
       const seen = edits.current;
       try {
         const review = await saveReview(runId, itemId, patch, x.review.version);
-        if (!alive.current) return;
-        unknown.current = null;
+        unknown.current = null; // a reply that arrives after unmount still advances the version
         // Only edits made while the request ran are still to send. If the server answered with
         // something else for what we sent, the server's review stands (never resend in a loop).
         const next = rebase(ref.current, review);
@@ -155,6 +154,14 @@ export function useReviewSave(
                 status: { kind: "saved" },
               },
         );
+        if (!alive.current) {
+          // The screen was left while this ran: send what was typed meanwhile, once, on the
+          // fresh version. Failures, 412 and unknown outcomes are not retried after leaving.
+          const rest = patchOf(ref.current);
+          if (rest)
+            void saveReview(runId, itemId, rest, ref.current.review.version).catch(() => undefined);
+          return;
+        }
       } catch (e) {
         if (!alive.current) return;
         const code = e instanceof ApiError ? e.status : 0;

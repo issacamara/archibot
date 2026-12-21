@@ -107,3 +107,31 @@ class FakeEntryStore:
     def delete(self, entry_id):
         self._check()
         return self.docs.pop(entry_id, None) is not None
+
+
+class FakeCatalogStore:
+    def __init__(self, doc=None):
+        self.doc = doc
+
+    def load(self):
+        return self.doc
+
+    def save(self, doc):
+        self.doc = doc
+
+
+class FakePreferenceStore:
+    """In-memory archivist.preferences.PreferenceStore (compare-and-set on version)."""
+
+    def __init__(self):
+        self.docs = {}
+
+    def get(self, owner):
+        return self.docs.get(owner)
+
+    def put(self, owner, doc, expected_version):
+        current = self.docs.get(owner, {}).get("version", 0)
+        if current != expected_version:
+            return False
+        self.docs[owner] = dict(doc)
+        return True

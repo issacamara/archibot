@@ -517,6 +517,15 @@ components:
     Invalid:
       description: Invalid input (error=validation)
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    StoreBusy:
+      description: >-
+        The evaluation store exhausted its commit attempts under contention (error=busy). Nothing was committed,
+        so the same request, with the same Idempotency-Key where one is sent, can be retried after Retry-After.
+      headers:
+        Retry-After:
+          description: Seconds until a retry is sensible
+          schema: {type: integer, minimum: 1}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
 security:
   - iap: []
 paths:
@@ -685,7 +694,11 @@ paths:
           description: Missing or blank Idempotency-Key, empty, duplicate or unknown question_ids, stale bank_version, or an unavailable, incompatible, paid-without-opt-in or identical answer and judge model (error=validation)
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '503':
-          description: No current index (error=not_ready)
+          description: No current index (error=not_ready), or the store is busy (error=busy, with Retry-After; retry with the same key)
+          headers:
+            Retry-After:
+              description: Seconds until a retry is sensible (busy only)
+              schema: {type: integer, minimum: 1}
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
     get:
       summary: Run history, newest first
@@ -700,6 +713,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '422': {$ref: '#/components/responses/Invalid'}
+        '503': {$ref: '#/components/responses/StoreBusy'}
   /api/evaluations/{run_id}:
     parameters:
       - {name: run_id, in: path, required: true, schema: {type: string}}
@@ -712,6 +726,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/StoreBusy'}
     delete:
       summary: Delete a terminal run
       description: >-
@@ -723,6 +738,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/StoreBusy'}
   /api/evaluations/{run_id}/items/{item_id}:
     parameters:
       - {name: run_id, in: path, required: true, schema: {type: string}}
@@ -738,6 +754,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/StoreBusy'}
   /api/evaluations/{run_id}/items/{item_id}/review:
     parameters:
       - {name: run_id, in: path, required: true, schema: {type: string}}
@@ -769,6 +786,7 @@ paths:
         '422':
           description: Missing or malformed If-Match, or neither verdict nor note given (error=validation)
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '503': {$ref: '#/components/responses/StoreBusy'}
   /api/evaluations/{run_id}/actions:
     parameters:
       - {name: run_id, in: path, required: true, schema: {type: string}}
@@ -778,7 +796,8 @@ paths:
         Returns 202 and the run. Pause holds the next stage until an explicit resume; cancel keeps completed and
         in-flight results and marks unfinished stages unprocessed; retry re-queues only failed stages (judge-only
         when the answer is saved). A repeated Idempotency-Key with the same action returns the current run without
-        applying it again; the same key with another action is 409.
+        applying it again; the same key with another action is 409. A 503 (store busy) committed nothing and released
+        the key: retry with the same key.
       parameters:
         - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 200}}
       requestBody:
@@ -798,6 +817,7 @@ paths:
         '422':
           description: Missing or blank Idempotency-Key, or an unknown or duplicate item in a retry (error=validation)
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '503': {$ref: '#/components/responses/StoreBusy'}
   /api/entries:
     get:
       summary: List saved entries, newest first

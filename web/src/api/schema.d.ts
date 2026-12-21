@@ -390,6 +390,7 @@ export interface paths {
                 401: components["responses"]["Unauthorized"];
                 403: components["responses"]["Forbidden"];
                 422: components["responses"]["Invalid"];
+                503: components["responses"]["StoreBusy"];
             };
         };
         put?: never;
@@ -437,9 +438,11 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description No current index (error=not_ready) */
+                /** @description No current index (error=not_ready), or the store is busy (error=busy, with Retry-After; retry with the same key) */
                 503: {
                     headers: {
+                        /** @description Seconds until a retry is sensible (busy only) */
+                        "Retry-After"?: number;
                         [name: string]: unknown;
                     };
                     content: {
@@ -487,6 +490,7 @@ export interface paths {
                 401: components["responses"]["Unauthorized"];
                 403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];
+                503: components["responses"]["StoreBusy"];
             };
         };
         put?: never;
@@ -517,6 +521,7 @@ export interface paths {
                 403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];
                 409: components["responses"]["Conflict"];
+                503: components["responses"]["StoreBusy"];
             };
         };
         options?: never;
@@ -560,6 +565,7 @@ export interface paths {
                 401: components["responses"]["Unauthorized"];
                 403: components["responses"]["Forbidden"];
                 404: components["responses"]["NotFound"];
+                503: components["responses"]["StoreBusy"];
             };
         };
         put?: never;
@@ -640,6 +646,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                503: components["responses"]["StoreBusy"];
             };
         };
         trace?: never;
@@ -657,7 +664,7 @@ export interface paths {
         put?: never;
         /**
          * Pause, resume, cancel or retry a run
-         * @description Returns 202 and the run. Pause holds the next stage until an explicit resume; cancel keeps completed and in-flight results and marks unfinished stages unprocessed; retry re-queues only failed stages (judge-only when the answer is saved). A repeated Idempotency-Key with the same action returns the current run without applying it again; the same key with another action is 409.
+         * @description Returns 202 and the run. Pause holds the next stage until an explicit resume; cancel keeps completed and in-flight results and marks unfinished stages unprocessed; retry re-queues only failed stages (judge-only when the answer is saved). A repeated Idempotency-Key with the same action returns the current run without applying it again; the same key with another action is 409. A 503 (store busy) committed nothing and released the key: retry with the same key.
          */
         post: {
             parameters: {
@@ -707,6 +714,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                503: components["responses"]["StoreBusy"];
             };
         };
         delete?: never;
@@ -1290,6 +1298,17 @@ export interface components {
         /** @description Invalid input (error=validation) */
         Invalid: {
             headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The evaluation store exhausted its commit attempts under contention (error=busy). Nothing was committed, so the same request, with the same Idempotency-Key where one is sent, can be retried after Retry-After. */
+        StoreBusy: {
+            headers: {
+                /** @description Seconds until a retry is sensible */
+                "Retry-After"?: number;
                 [name: string]: unknown;
             };
             content: {

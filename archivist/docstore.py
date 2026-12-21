@@ -17,6 +17,11 @@ from typing import Protocol, TypeVar
 T = TypeVar("T")
 
 
+class CommitExhausted(Exception):
+    """The store gave up after its commit attempts (contention): nothing was
+    committed. Safe to retry, so the API maps it to a retryable 503."""
+
+
 class Tx(Protocol):
     def get(self, collection: str, doc_id: str) -> dict | None: ...
     def set(self, collection: str, doc_id: str, doc: dict) -> None: ...
@@ -92,7 +97,7 @@ class FirestoreDocStore:
                 if isinstance(e, ValueError) and "Failed to commit" not in str(e):
                     raise
                 if attempt == self.OUTER_ATTEMPTS - 1:
-                    raise
+                    raise CommitExhausted(type(e).__name__) from e
                 time.sleep(random.uniform(0.02, 0.2))  # noqa: S311 - jitter only
 
     def find(self, collection, field, value):

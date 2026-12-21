@@ -98,9 +98,20 @@ export interface paths {
                 400: components["responses"]["BadRequest"];
                 401: components["responses"]["Unauthorized"];
                 403: components["responses"]["Forbidden"];
-                /** @description Daily ask limit reached */
+                /** @description answer_model is unknown, unavailable, incompatible or paid without opt-in, or the backend is not OpenRouter (error=validation) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Shared UTC daily allowance reached (error=daily_limit). The counters are Firestore transactions shared with the evaluation worker, which is capped at 150 of the 200 calls to reserve 50 for Ask. Resets at 00:00 UTC. */
                 429: {
                     headers: {
+                        /** @description Seconds until the next UTC midnight */
+                        "Retry-After"?: number;
                         [name: string]: unknown;
                     };
                     content: {
@@ -578,6 +589,8 @@ export interface components {
                 question: string;
                 reply: string;
             };
+            /** @description Owner-only. An available answer-compatible model; a paid model needs paid_opt_in in settings. When it is unavailable, only the owner's free fallbacks are tried, never a paid model. Every attempt, including retries and fallbacks, counts against the shared UTC daily allowance. */
+            answer_model?: string;
         };
         AskResult: {
             /** @enum {string} */
@@ -595,10 +608,16 @@ export interface components {
             /** @description clarify only */
             clarification_question?: string;
             /**
-             * @description Which free Gemini API model produced the result (ADR-007); evidence only, not answer content
+             * @description Which free Gemini API model produced the result (ADR-007); evidence only, not answer content. Omitted when answer_model was requested.
              * @enum {string}
              */
             model?: "primary" | "fallback";
+            /** @description Echo of answer_model; present only when answer_model was sent */
+            requested_model?: string;
+            /** @description Model that produced the result; omitted when no model was called */
+            actual_model?: string;
+            /** @description Why requested_model was not used (unknown, retired, incompatible, paid_not_allowed, rate, server, timeout, malformed); omitted when it was used */
+            fallback_reason?: string;
             /** @description At least one for answered_*; empty otherwise; built by the server for either model */
             citations?: components["schemas"]["Citation"][];
         };

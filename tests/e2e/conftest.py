@@ -62,7 +62,7 @@ def live(monkeypatch):
                 entries=entries,
                 transport=transport,
                 clock=clock,
-                cap=app.state.cap,
+                usage=app.state.usage,
             )
         finally:
             server.should_exit = True

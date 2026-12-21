@@ -40,7 +40,7 @@ Out of scope for this design: multi-source corpora (TOGAF is a later change that
 | --- | --- | --- |
 | IAP (native on Cloud Run, custom OAuth client) | Google sign-in; only the owner's account (and the CI smoke principal) may reach the service | BR-008, BR-015, RK-A |
 | Web UI (`web/`) | React + TypeScript single-page app built with Vite, porting the approved prototype: Ask (Study/Scenario, forms), answer panel states, Saved answers (list, inline edit, delete dialog), routes `/` and `/saved`. All model and entry text rendered as React text nodes; `dangerouslySetInnerHTML` banned by lint. Built assets are served by the API container. | UX-001 to UX-018, UX-020 |
-| API (`archivist.api`) | FastAPI app. Checks the IAP identity header against the allowed principals, validates requests, applies the daily ask cap, serves the routes in the contract, and serves the built Web UI (`StaticFiles` for assets, `index.html` for `/` and `/saved`). No server-side session state. | BR-006, BR-008 |
+| API (`archivist.api`) | FastAPI app. Checks the IAP identity header against the allowed principals, validates requests, reserves a shared Firestore usage counter slot per model attempt (daily cap, UTC), serves the routes in the contract, and serves the built Web UI (`StaticFiles` for assets, `index.html` for `/` and `/saved`). No server-side session state. | BR-006, BR-008 |
 | Model client (`archivist.models`) | Calls the free Gemini API: the primary generation model, then the fallback generation model on quota, rate-limit, 5xx or timeout; one embedding model for index and queries; returns `busy` when both generation models (or the embedding model) are unavailable (ADR-007) | ADR-007, BR-011 |
 | Answer service (`archivist.answer`) | Embeds the question, retrieves top passages from the in-memory index, generates with a per-request response schema, validates citations against retrieved chunk IDs and maps the result to an answer status. | BR-001 to BR-005, BR-007, BR-013 |
 | Index (`archivist.index`) | Loads the current index (chunks with chapter, section, printed page labels, embeddings and the embedding provenance) from the corpus bucket at startup; cosine top-k in numpy. | BR-002, BR-014 |
@@ -65,7 +65,7 @@ Contract file: [contracts/openapi.yaml](contracts/openapi.yaml) (frozen at appro
 | Method and path | Purpose | Success | Failures |
 | --- | --- | --- | --- |
 | `GET /health` | Readiness; 200 only when the index is loaded (Cloud Run probes call it inside the container, not through IAP) | 200 `{status, index_version, build}` | 503 index not loaded |
-| `POST /api/ask` | Answer a question; stores nothing | 200 `AskResult` | 400 validation, 401/403 identity, 429 daily cap, 503 `busy` (both free models unavailable, with `Retry-After`) or `not_ready` |
+| `POST /api/ask` | Answer a question; stores nothing | 200 `AskResult` | 400 validation, 401/403 identity, 429 daily cap (shared UTC counters, `Retry-After`), 422 invalid `answer_model`, 503 `busy` (both free models unavailable, with `Retry-After`) or `not_ready` |
 | `GET /api/entries` | Saved entries, newest first | 200 list | 401/403 |
 | `POST /api/entries` | Save `{question, answer, citation_ids}`; server resolves citations from the index | 201 entry | 400 (empty fields or unknown citation ID), 401/403 |
 | `PATCH /api/entries/{id}` | Edit question and/or answer; citation is not accepted | 200 entry | 400 empty value, 401/403, 404 |
@@ -145,7 +145,7 @@ Assets: saved entries (confidentiality, integrity), book text (licensed content)
 | Config | Environment variables from Terraform; Gemini API key from Secret Manager; no config in code; the React build has no environment-specific config (same-origin API) |
 | Backing services | Firestore, GCS, Gemini API addressed by env config |
 | Build, release, run | Image (with built UI) built once per development commit, identified by digest, promoted unchanged to production (ADR-006) |
-| Processes | Stateless; index is a read-only cache loaded at start; the only in-memory state is the daily cap counter and the per-model backoff flags (both safe to lose) |
+| Processes | Stateless; index is a read-only cache loaded at start; the daily call counters live in Firestore (`usage_counters/<UTC day>`, shared with the evaluation worker); the only in-memory state is the per-model backoff flags (safe to lose) |
 | Port binding, concurrency | uvicorn on `$PORT`; horizontal scaling not needed (max 1 instance is a cost and cap decision, not a correctness need) |
 | Disposability | Startup loads index (target under 10 s), SIGTERM handled by uvicorn |
 | Dev/prod parity | Same image, Terraform and real book in two projects; only tfvars differ. Local development: Vite dev server proxies `/api` to uvicorn |

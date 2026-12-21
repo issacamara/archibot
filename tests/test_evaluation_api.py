@@ -1004,3 +1004,23 @@ def test_an_action_failing_after_the_engine_may_have_committed_keeps_its_key():
     # with it is a conflict, and the same action is a no-op replay
     assert act(c, env.rid, "resume", "k").status_code == 409
     assert act(c, env.rid, "pause", "k").status_code == 202
+
+
+def test_a_run_error_after_the_commit_keeps_the_key_and_a_replay_does_not_reapply():
+    env, c = started(ids=("Q01",))
+    svc = c.app.state.evaluations.engine(OWNER)._svc
+    real, calls = svc.get, []
+
+    def get_fails_once_after_the_commit(owner, run_id):
+        if not calls:
+            calls.append(run_id)
+            raise runs.NotFound(run_id)  # e.g. deleted concurrently
+        return real(owner, run_id)
+
+    svc.get = get_fails_once_after_the_commit
+    first = act(c, env.rid, "pause", "K1")
+    assert first.status_code in (202, 404)  # the pause is committed either way
+    svc.get = real
+    assert act(c, env.rid, "resume", "K2").json()["state"] != "paused"
+    replay = act(c, env.rid, "pause", "K1")  # K1 is spent: not applied again
+    assert replay.status_code == 202 and replay.json()["state"] != "paused"

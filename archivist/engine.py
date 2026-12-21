@@ -41,6 +41,7 @@ from archivist.runs import (
     Attempt,
     InvalidInput,
     NotFound,
+    RunError,
     RunService,
     StaleWrite,
     StateConflict,
@@ -637,10 +638,16 @@ class Engine:
             run = self._owned(tx, run_id)
             fn(tx, run)
             tx.set(RUNS, run_id, run)
+            return run
 
-        self._store.transact(tx_fn)
+        committed = self._store.transact(tx_fn)
+        # The action is committed: nothing below may raise a RunError, or the caller
+        # would take the action for refused and release its Idempotency-Key.
         self.dispatch(run_id)
-        return self._svc.get(self._owner, run_id)
+        try:
+            return self._svc.get(self._owner, run_id)
+        except RunError:  # e.g. deleted concurrently: report the committed state
+            return self._svc._view(committed, self._store.find(ITEMS, "run_id", run_id))
 
     def pause(self, run_id: str) -> dict:
         """Hold the run; the stage in flight finishes and is saved, then nothing is

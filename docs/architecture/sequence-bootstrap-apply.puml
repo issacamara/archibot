@@ -1,0 +1,45 @@
+@startuml sequence-bootstrap-apply
+title Bootstrap apply from GitHub Actions: two approvals, saved plan, guard (ADR-012)
+actor "Owner (issacamara)" as OWN
+participant "GitHub environment\nbootstrap-<env>" as ENV
+participant "Workflow bootstrap-apply\n(plan job)" as PLAN
+participant "State bucket\n<project>-tfstate" as GCS
+participant "Workflow bootstrap-apply\n(apply job)" as APPLY
+participant "GCP project\n(IAM, WIF, budget)" as GCP
+
+== Owner preparation (no Terraform run locally) ==
+OWN -> GCP : create SA bootstrap-runner, grant minimal roles, create key
+OWN -> GCS : copy local state to bootstrap/default.tfstate
+OWN -> ENV : store BOOTSTRAP_SA_KEY and BOOTSTRAP_BILLING_ACCOUNT_ID
+
+== Plan ==
+OWN -> PLAN : workflow_dispatch on development (environment, stage)
+PLAN -> PLAN : refuse unless ref is development
+PLAN -> ENV : request approval 1
+OWN --> ENV : approve (secret released to this job)
+PLAN -> GCS : init gcs backend, state must exist
+PLAN -> GCP : terraform plan -out (stage variable)
+PLAN -> PLAN : guard (deletes, roles, protected addresses)
+alt guard fails
+  PLAN --> OWN : FAILED, nothing stored, nothing applied
+end
+PLAN -> GCS : store plan, bootstrap-plans/run-id.tfplan
+PLAN --> OWN : redacted summary and plan SHA-256
+
+== Apply ==
+APPLY -> ENV : request approval 2
+OWN -> OWN : review summary, commit equals approved PR
+OWN --> ENV : approve
+APPLY -> GCS : fetch plan, verify SHA-256 equals plan job output
+alt hash mismatch or stale plan
+  APPLY --> OWN : FAILED, no apply
+end
+APPLY -> GCP : terraform apply saved plan (state lock held)
+APPLY -> GCS : delete stored plan
+APPLY --> OWN : result summary
+
+== Verify and decommission ==
+OWN -> OWN : Verify deployer identity, Deploy dev auth, dev plan and apply
+OWN -> GCP : delete key, then SA and billing role after final stage
+OWN -> ENV : delete secrets
+@enduml

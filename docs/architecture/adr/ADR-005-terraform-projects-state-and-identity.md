@@ -4,7 +4,7 @@
 
 - ID: ADR-005-terraform-projects-state-and-identity
 - Owner: sf-architect-agent (author); decision: repository owner at the architecture gate
-- Status: Accepted
+- Status: Accepted. Bootstrap apply path amended by [ADR-012](ADR-012-bootstrap-apply-from-github-actions.md) (Proposed)
 - Decided by owner in chat, 2026-12-01 (relayed to the architect): project IDs, region and 5 EUR budget
 - Architecture gate: the human decision on the PR head, recorded on the architecture PR, applies to the whole set
 - Related: [SAD](../sad-archivist.md), BRD PR #2, UX PR #3, architecture PR #4, AGENTS.md (Terraform mandatory), BR-011

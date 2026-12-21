@@ -20,7 +20,7 @@
 ## Related records
 
 - Phase PR: #4. Prior phases: PR #2 (business), PR #3 (UX/UI).
-- ADRs: [ADR-001](adr/ADR-001-cloud-run-single-service.md), [ADR-002](adr/ADR-002-grounded-answers-in-memory-retrieval.md), [ADR-003](adr/ADR-003-firestore-saved-entries.md), [ADR-004](adr/ADR-004-access-by-iap.md), [ADR-005](adr/ADR-005-terraform-projects-state-and-identity.md), [ADR-006](adr/ADR-006-digest-promotion-verify-before-traffic.md), [ADR-007](adr/ADR-007-free-gemini-api-primary-and-fallback.md), [ADR-008](adr/ADR-008-openrouter-free-models.md), [ADR-009](adr/ADR-009-service-env-rolled-by-deploy.md), [ADR-010](adr/ADR-010-paid-openrouter-embedding-model.md).
+- ADRs: [ADR-001](adr/ADR-001-cloud-run-single-service.md), [ADR-002](adr/ADR-002-grounded-answers-in-memory-retrieval.md), [ADR-003](adr/ADR-003-firestore-saved-entries.md), [ADR-004](adr/ADR-004-access-by-iap.md), [ADR-005](adr/ADR-005-terraform-projects-state-and-identity.md), [ADR-006](adr/ADR-006-digest-promotion-verify-before-traffic.md), [ADR-007](adr/ADR-007-free-gemini-api-primary-and-fallback.md), [ADR-008](adr/ADR-008-openrouter-free-models.md), [ADR-009](adr/ADR-009-service-env-rolled-by-deploy.md), [ADR-010](adr/ADR-010-paid-openrouter-embedding-model.md), [ADR-012](adr/ADR-012-bootstrap-apply-from-github-actions.md) ([design](bootstrap-apply-design.md)).
 - Contract: [contracts/openapi.yaml](contracts/openapi.yaml).
 - Models: [component](component-archivist.puml), [class](class-archivist.puml), [sequence](sequence-archivist-ask-and-save.puml), [deployment](deployment-archivist.puml). Archify visual (one for this phase) of the deployment model: [deployment-archivist.archify.html](deployment-archivist.archify.html) with its JSON and receipts alongside.
 

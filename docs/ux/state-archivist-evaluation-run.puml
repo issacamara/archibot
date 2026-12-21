@@ -1,0 +1,31 @@
+@startuml state-archivist-evaluation-run
+title Archivist evaluation run screen: progress states and owner controls (BR-019, BR-020, BR-022, UX-023, UX-024, UX-026, UX-027)
+[*] --> Loading : open run or reload
+Loading --> NotFound : 404 deleted or absent
+Loading --> Queued : state queued
+Loading --> Running : state running
+Loading --> Paused : state paused
+Loading --> Waiting : state waiting_for_quota_reset
+Loading --> Finished : terminal state
+Queued --> Running : worker picks up first question
+Running --> Paused : Pause
+Paused --> Running : Resume
+Running --> Waiting : daily allowance used, reset time shown in UTC
+Waiting --> Running : resumes automatically at reset
+Waiting --> Paused : Pause
+Running --> Confirming : Cancel run
+Paused --> Confirming : Cancel run
+Waiting --> Confirming : Cancel run
+Confirming --> Running : Keep running, focus returns to Cancel run
+Confirming --> Cancelled : Cancel run confirmed
+Running --> Completed : every item complete
+Running --> CompletedWithErrors : parked or failed items remain
+CompletedWithErrors --> Queued : Retry failed questions or Retry one item
+note right of Running : Polled every 3 s; a lost connection keeps the last view and retries
+note right of Waiting : No early resume; paid models never used to skip the wait
+note right of Cancelled : Saved results kept; unfinished items listed as not processed
+Cancelled --> [*]
+Completed --> [*]
+Finished --> [*]
+NotFound --> [*]
+@enduml

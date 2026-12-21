@@ -12,7 +12,6 @@ import time
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -31,9 +30,17 @@ from pydantic import (
 )
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from archivist import answer
+from archivist import answer, quota, routed, selection
+from archivist.evaluation import QuestionBank, load_bank
 from archivist.index import GcsStore, IndexState, Store, load_state
-from archivist.models import EMBEDDING_DIMS, Busy, ConfigError, ModelClient, from_env
+from archivist.models import (
+    EMBEDDING_DIMS,
+    Busy,
+    ConfigError,
+    ModelClient,
+    OpenRouterTransport,
+    from_env,
+)
 
 log = logging.getLogger("archivist.api")
 IDENTITY_HEADER = "X-Goog-Authenticated-User-Email"
@@ -55,7 +62,15 @@ SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
-CLIENT_ROUTES = ("/", "/saved")
+CLIENT_ROUTES = (
+    "/",
+    "/saved",
+    "/settings",
+    "/evaluations",
+    "/evaluations/new",
+    "/evaluations/{run_id}",
+    "/evaluations/{run_id}/items/{item_id}",
+)
 
 
 # SAD request limits (UX-004, UX-016): trim, then non-blank and within the max.
@@ -95,6 +110,7 @@ class AskRequest(_NoNull):
     form: Literal["explanation", "example", "reference"] = None  # type: ignore[assignment]
     question: Question
     clarification: Clarification = None  # type: ignore[assignment]
+    answer_model: Annotated[str, StringConstraints(min_length=1, max_length=200)] = None  # type: ignore[assignment]
 
 
 class EntryCreate(BaseModel):
@@ -118,63 +134,75 @@ class EntryUpdate(_NoNull):
 @dataclass(frozen=True)
 class Settings:
     allowed_principals: frozenset[str]
-    ask_daily_limit: int = 200
+    ask_daily_limit: int = quota.DEFAULT_TOTAL_LIMIT  # shared Ask + worker calls
+    evaluation_daily_limit: int = quota.DEFAULT_EVALUATION_LIMIT
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> "Settings":
         raw = env.get("ALLOWED_PRINCIPALS", "")
         principals = frozenset(p.strip().lower() for p in raw.split(",") if p.strip())
-        return cls(principals, int(env.get("ASK_DAILY_LIMIT", "200")))
-
-
-def _utc_day() -> str:
-    return datetime.now(UTC).date().isoformat()
-
-
-class DailyCap:
-    """In-memory per-instance counter; resets on a new UTC day or restart."""
-
-    def __init__(self, limit: int):
-        self.limit, self._day, self._count, self._lock = (
-            limit,
-            _utc_day(),
-            0,
-            threading.Lock(),
+        return cls(
+            principals,
+            int(env.get("ASK_DAILY_LIMIT", str(quota.DEFAULT_TOTAL_LIMIT))),
+            int(env.get("EVALUATION_DAILY_LIMIT", str(quota.DEFAULT_EVALUATION_LIMIT))),
         )
-
-    def take(self) -> bool:
-        with self._lock:
-            today = _utc_day()
-            if today != self._day:
-                self._day, self._count = today, 0
-            if self._count >= self.limit:
-                return False
-            self._count += 1
-            return True
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, error: str, message: str):
+    def __init__(
+        self,
+        status: int,
+        error: str,
+        message: str,
+        headers: dict[str, str] | None = None,
+    ):
         self.status, self.error, self.message = status, error, message
+        self.headers = headers or {}
 
 
 def _envelope(status: int, error: str, message: str) -> JSONResponse:
     return JSONResponse({"error": error, "message": message}, status_code=status)
 
 
+def _limit_error(exc: quota.QuotaExhausted) -> ApiError:
+    wait = max(1, int((exc.resets_at - quota.utc_now()).total_seconds()))
+    return ApiError(
+        429,
+        "daily_limit",
+        "Daily question limit reached. Try again tomorrow (UTC).",
+        {"Retry-After": str(wait)},
+    )
+
+
 def enforce_ask_cap(request: Request) -> None:
-    """Dependency for POST /api/ask; counts every call reaching the route."""
-    if not request.app.state.cap.take():
-        raise ApiError(
-            429,
-            "daily_limit",
-            "Daily question limit reached. Try again tomorrow (UTC).",
-        )
+    """Dependency for POST /api/ask; reserves one shared interactive call (the first
+    model attempt) for every request reaching the route, in a Firestore transaction."""
+    try:
+        request.app.state.usage.reserve("interactive")
+    except quota.QuotaExhausted as exc:
+        raise _limit_error(exc) from None
+    except Exception as exc:  # fail closed; the cause is never printed
+        log.error("usage_counter_error type=%s", type(exc).__name__)
+        raise ApiError(500, "internal", "Something went wrong.") from None
 
 
 def _principal(request: Request) -> str:
     # IAP sends "accounts.google.com:<email>".
     return request.headers.get(IDENTITY_HEADER, "").rsplit(":", 1)[-1].strip().lower()
+
+
+def require_owner(request: Request) -> str:
+    """The single human owner's principal; deployment service accounts are refused.
+    Terraform allows one human and a deployment service account through IAP."""
+    owners = {
+        email
+        for email in request.app.state.settings.allowed_principals
+        if not email.endswith(".gserviceaccount.com")
+    }
+    principal = _principal(request)
+    if owners != {principal}:
+        raise ApiError(403, "forbidden", "Only the owner can access evaluations.")
+    return principal
 
 
 def _guard(request: Request, settings: Settings) -> JSONResponse | None:
@@ -189,15 +217,28 @@ def _guard(request: Request, settings: Settings) -> JSONResponse | None:
         origin = request.headers.get("origin")
         if origin and urlsplit(origin).netloc != request.headers.get("host", ""):
             return _envelope(403, "forbidden", "Cross-origin requests are not allowed.")
+        # /api/evaluations* enforces the same rule in its owner-first route, after
+        # the owner check, so a non-owner gets 403 and never a 400.
         if (
             request.method in BODY_METHODS
-            and request.headers.get("content-type", "").split(";")[0].strip().lower()
-            != "application/json"
+            and not _owner_first_path(request.url.path)
+            and not has_json_content_type(request)
         ):
             return _envelope(
                 400, "validation", "Content-Type must be application/json."
             )
     return None
+
+
+def has_json_content_type(request: Request) -> bool:
+    return (
+        request.headers.get("content-type", "").split(";")[0].strip().lower()
+        == "application/json"
+    )
+
+
+def _owner_first_path(path: str) -> bool:
+    return path == "/api/evaluations" or path.startswith("/api/evaluations/")
 
 
 def _model_client(app: FastAPI) -> ModelClient:
@@ -212,6 +253,35 @@ def _model_client(app: FastAPI) -> ModelClient:
                     log.error("model_client_config %s", e)
                 raise
         return app.state.model_client
+
+
+def _selected_client(
+    request: Request, client: ModelClient, requested: str, outcome: dict
+):
+    """Owner-selected answer model: free-only fallback plan, counted attempts."""
+    owner = require_owner(request)
+    policy = getattr(request.app.state, "model_policy", None)
+    if policy is None or not isinstance(client.transport, OpenRouterTransport):
+        raise ApiError(422, "validation", "Invalid request: answer_model")
+    try:
+        chosen = selection.plan(
+            "answer", policy.snapshot(), policy.preferences(owner), requested
+        )
+    except selection.NoEligibleModel:
+        raise ApiError(422, "validation", "Invalid request: answer_model") from None
+    return routed.routed_client(
+        client, request.app.state.usage, chosen, requested, "interactive", outcome
+    )
+
+
+def _report_models(result: dict, requested: str, r: routed.Routed | None) -> None:
+    """Replace the legacy role with requested and actual model ids and any reason."""
+    result.pop("model", None)
+    result["requested_model"] = requested
+    if r is not None:
+        result["actual_model"] = r.actual_model
+        if r.fallback_reason:
+            result["fallback_reason"] = r.fallback_reason
 
 
 def _configure_logging() -> None:
@@ -234,6 +304,12 @@ def create_app(
     build: str | None = None,
     entry_store=None,
     model_client: ModelClient | None = None,
+    catalog=None,
+    preference_store=None,
+    usage_store: quota.UsageStore | None = None,
+    doc_store=None,
+    task_queue=None,
+    current_index=None,
 ) -> FastAPI:
     """`store` defaults to the CORPUS_BUCKET GCS bucket; the index loads once at
     startup (lifespan, off the event loop) and is never reloaded: a new index takes
@@ -263,7 +339,11 @@ def create_app(
         openapi_url=None,
     )
     app.state.settings = settings
-    app.state.cap = DailyCap(settings.ask_daily_limit)
+    app.state.usage = quota.UsageCounters(
+        usage_store or quota.LazyFirestoreStore(os.environ.get("GOOGLE_CLOUD_PROJECT")),
+        total_limit=settings.ask_daily_limit,
+        evaluation_limit=min(settings.evaluation_daily_limit, settings.ask_daily_limit),
+    )
     # app.state.index.retriever.top_k(query_vector, k) serves the ask service.
     app.state.index = IndexState()
     app.state.model_client = model_client  # None: built from env on the first ask
@@ -280,6 +360,38 @@ def create_app(
     from archivist.entries import install  # late: entries imports this module
 
     install(app, entry_store, os.environ.get("GOOGLE_CLOUD_PROJECT"))
+
+    bank = load_bank()
+
+    @app.get("/api/evaluation/questions", response_model_exclude_none=True)
+    def evaluation_questions(request: Request) -> QuestionBank:
+        require_owner(request)
+        return bank
+
+    from archivist.model_routes import install as install_model_routes
+
+    install_model_routes(
+        app, bank, catalog, preference_store, os.environ.get("GOOGLE_CLOUD_PROJECT")
+    )
+
+    from archivist.evaluation_routes import install as install_evaluation_routes
+    from archivist.index import current_version
+
+    gcs: dict = {}
+
+    def read_current_index() -> str | None:  # the live pointer, for new runs only
+        if "store" not in gcs:
+            gcs["store"] = make_store()
+        return current_version(gcs["store"])
+
+    install_evaluation_routes(
+        app,
+        bank,
+        doc_store,
+        task_queue,
+        current_index or read_current_index,
+        os.environ.get("GOOGLE_CLOUD_PROJECT"),
+    )
 
     @app.get("/health", include_in_schema=False)
     async def healthz(request: Request):
@@ -310,9 +422,12 @@ def create_app(
             return _envelope(503, "not_ready", "The book index is not ready yet.")
         client = _model_client(request.app)
         c = body.clarification
+        ask_client, outcome = client, {}
+        if body.answer_model is not None:
+            ask_client = _selected_client(request, client, body.answer_model, outcome)
         try:
-            return answer.ask(
-                client,
+            result = answer.ask(
+                ask_client,
                 retriever,
                 tuning=request.app.state.tuning,
                 mode=body.mode,
@@ -320,6 +435,11 @@ def create_app(
                 question=body.question,
                 clarification=(c.question, c.reply) if c else None,
             )
+            if body.answer_model is not None:
+                _report_models(result, body.answer_model, outcome.get("routed"))
+            return result
+        except quota.QuotaExhausted as exc:  # a retry or fallback found no slot left
+            raise _limit_error(exc) from None
         except Busy as b:
             r = _envelope(
                 503, "busy", "The assistant is busy. Try again in a few minutes."
@@ -353,7 +473,9 @@ def create_app(
 
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, exc: ApiError):
-        return _envelope(exc.status, exc.error, exc.message)
+        r = _envelope(exc.status, exc.error, exc.message)
+        r.headers.update(exc.headers)
+        return r
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError):

@@ -8,6 +8,7 @@ import {
 } from "../api/client";
 import { IconBook, IconBookmark, IconCheck, IconInfo, IconWarn } from "../layout/icons";
 import { useToast } from "../layout/Toasts";
+import { FALLBACK_WORDS } from "./models";
 
 export const EXAMPLES = [
   "What does the book say about the purpose of a data governance council?",
@@ -15,11 +16,11 @@ export const EXAMPLES = [
   "Explain the idea of a data quality dimension.",
 ];
 
-export type Failure = "busy" | "daily_limit" | "error";
+export type Failure = "busy" | "daily_limit" | "model" | "error";
 export type Phase =
   | { kind: "idle" }
   | { kind: "loading" }
-  | { kind: "failed"; reason: Failure }
+  | { kind: "failed"; reason: Failure; retryAfter?: number }
   | { kind: "result"; result: AskResult; req: AskRequest };
 
 const FORM_LABEL = {
@@ -49,7 +50,15 @@ const Notice = ({
 export function failureFrom(e: unknown): Failure {
   if (e instanceof ApiError && e.status === 503 && e.code === "busy") return "busy";
   if (e instanceof ApiError && e.status === 429) return "daily_limit";
+  if (e instanceof ApiError && e.status === 422) return "model";
   return "error";
+}
+
+/** "about 5 hours" / "about 20 minutes" from a Retry-After in seconds. */
+export function waitText(seconds: number): string {
+  if (seconds >= 5400) return `about ${Math.round(seconds / 3600)} hours`;
+  if (seconds >= 90) return `about ${Math.round(seconds / 60)} minutes`;
+  return "a minute";
 }
 
 /** Text stored by Save: the answer, plus the open part of a partial answer. */
@@ -57,6 +66,34 @@ export const answerText = (r: AskResult) =>
   r.status === "answered_partial"
     ? `${r.supported ?? ""}\n\nWhat the book leaves open: ${r.open ?? ""}`.trim()
     : (r.answer ?? "");
+
+/** Model evidence: always says which model answered when one was requested (BR-017). */
+function ModelLine({ result }: { result: AskResult }) {
+  const { requested_model: want, actual_model: got, fallback_reason: why } = result;
+  if (!want) return null;
+  if (!got)
+    return (
+      <p className="notice" role="status">
+        <IconInfo />
+        <span>No model was called for this result. Requested: {want}.</span>
+      </p>
+    );
+  if (got === want && !why)
+    return (
+      <p className="hint" data-testid="model-line">
+        Answered by {got}.
+      </p>
+    );
+  return (
+    <p className="notice" role="status" data-testid="model-line">
+      <IconInfo />
+      <span>
+        <strong>Fallback used.</strong> Answered by {got} instead of {want}
+        {why ? ` because ${FALLBACK_WORDS[why] ?? why}` : ""}.
+      </span>
+    </p>
+  );
+}
 
 function Answered({ result, req }: { result: AskResult; req: AskRequest }) {
   const toast = useToast();
@@ -118,6 +155,7 @@ function Answered({ result, req }: { result: AskResult; req: AskRequest }) {
             </div>
           </div>
         )}
+        <ModelLine result={result} />
         <div className="cite">
           <IconBook />
           <div>
@@ -219,6 +257,7 @@ function Clarify({
 const FAILURE_TEXT: Record<Failure, string> = {
   busy: "The service is busy, try later.",
   daily_limit: "The daily limit of questions is reached. Try again tomorrow.",
+  model: "That model cannot be used right now. Choose another model or use the default.",
   error: "Something went wrong.",
 };
 
@@ -278,8 +317,12 @@ export function AnswerPanel({
   } else if (phase.kind === "failed") {
     body = (
       <Notice kind="err" role="alert">
-        <strong>{FAILURE_TEXT[phase.reason]}</strong> Your question is kept.
-        {phase.reason !== "daily_limit" && (
+        <strong>{FAILURE_TEXT[phase.reason]}</strong>
+        {phase.reason === "daily_limit" && phase.retryAfter
+          ? ` The limit resets at 00:00 UTC, in ${waitText(phase.retryAfter)}.`
+          : ""}{" "}
+        Your question is kept.
+        {phase.reason !== "daily_limit" && phase.reason !== "model" && (
           <div className="row" style={{ marginTop: ".6rem" }}>
             <button type="button" className="primary" ref={retry} onClick={onRetry}>
               Retry
@@ -292,16 +335,22 @@ export function AnswerPanel({
     const { result, req } = phase;
     if (result.status === "out_of_scope") {
       body = (
-        <Notice role="status">
-          <strong>Out of scope.</strong> This is not covered by the book, so no answer is given.
-        </Notice>
+        <>
+          <Notice role="status">
+            <strong>Out of scope.</strong> This is not covered by the book, so no answer is given.
+          </Notice>
+          <ModelLine result={result} />
+        </>
       );
     } else if (result.status === "no_passage") {
       body = (
-        <Notice role="status">
-          <strong>No passage found.</strong> No passage was found for this in the book. Try
-          rephrasing.
-        </Notice>
+        <>
+          <Notice role="status">
+            <strong>No passage found.</strong> No passage was found for this in the book. Try
+            rephrasing.
+          </Notice>
+          <ModelLine result={result} />
+        </>
       );
     } else if (result.status === "clarify") {
       body = <Clarify question={result.clarification_question ?? ""} onContinue={onContinue} />;

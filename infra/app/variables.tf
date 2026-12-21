@@ -71,7 +71,7 @@ variable "iap_oauth_client_id" {
 }
 
 variable "ask_daily_limit" {
-  description = "Maximum asks per day (cost and quota guard)."
+  description = "Maximum generation and judge calls per UTC day shared by Ask and the evaluation worker (Firestore counters; evaluation is capped at 150 of 200)."
   type        = number
   default     = 200
 
@@ -118,4 +118,70 @@ variable "secrets_ready" {
   description = "Set true on the second apply, after the owner added a version to gemini-api-key and iap-oauth-client-secret. False keeps secret references and IAP settings out so the first apply succeeds."
   type        = bool
   default     = false
+}
+
+variable "evaluation_daily_limit" {
+  description = "Share of ask_daily_limit that the evaluation worker may use per UTC day (EVALUATION_DAILY_LIMIT; the rest stays for Ask). Must not exceed ask_daily_limit (checked in worker.tf)."
+  type        = number
+  default     = 150
+
+  validation {
+    condition     = var.evaluation_daily_limit >= 1 && floor(var.evaluation_daily_limit) == var.evaluation_daily_limit
+    error_message = "evaluation_daily_limit must be an integer of at least 1."
+  }
+}
+
+variable "evaluation_lease_ttl_seconds" {
+  description = "Stage lease lifetime of the evaluation engine. Must equal archivist.engine.LEASE_TTL_S (600); tests/test_infra_worker_contract.py fails when they differ. The worker timeout and queue retry spacing are checked against it."
+  type        = number
+  default     = 600
+
+  validation {
+    condition     = var.evaluation_lease_ttl_seconds >= 60 && floor(var.evaluation_lease_ttl_seconds) == var.evaluation_lease_ttl_seconds
+    error_message = "evaluation_lease_ttl_seconds must be an integer of at least 60."
+  }
+}
+
+variable "worker_request_timeout_seconds" {
+  description = "Cloud Run request timeout of the worker. Must be below evaluation_lease_ttl_seconds: the lease is not renewed during a provider call, so a longer request can lose its result as uncertain_attempt."
+  type        = number
+  default     = 540
+
+  validation {
+    condition     = var.worker_request_timeout_seconds >= 30 && var.worker_request_timeout_seconds <= 3600 && floor(var.worker_request_timeout_seconds) == var.worker_request_timeout_seconds
+    error_message = "worker_request_timeout_seconds must be an integer from 30 to 3600."
+  }
+}
+
+variable "tasks_retry_min_backoff_seconds" {
+  description = "Cloud Tasks minimum retry spacing. Must exceed evaluation_lease_ttl_seconds so a 503 retry never meets a live lease."
+  type        = number
+  default     = 660
+
+  validation {
+    condition     = var.tasks_retry_min_backoff_seconds >= 1 && floor(var.tasks_retry_min_backoff_seconds) == var.tasks_retry_min_backoff_seconds
+    error_message = "tasks_retry_min_backoff_seconds must be a positive integer."
+  }
+}
+
+variable "tasks_retry_max_backoff_seconds" {
+  description = "Cloud Tasks maximum retry spacing (at least the minimum)."
+  type        = number
+  default     = 3600
+
+  validation {
+    condition     = var.tasks_retry_max_backoff_seconds >= 1 && floor(var.tasks_retry_max_backoff_seconds) == var.tasks_retry_max_backoff_seconds
+    error_message = "tasks_retry_max_backoff_seconds must be a positive integer."
+  }
+}
+
+variable "heartbeat_stale_minutes" {
+  description = "Minutes without a successful reconciliation before the stale-heartbeat alert fires (reconciliation runs every 5 minutes; keep at least 15)."
+  type        = number
+  default     = 20
+
+  validation {
+    condition     = var.heartbeat_stale_minutes >= 15 && var.heartbeat_stale_minutes <= 1440 && floor(var.heartbeat_stale_minutes) == var.heartbeat_stale_minutes
+    error_message = "heartbeat_stale_minutes must be an integer from 15 to 1440."
+  }
 }

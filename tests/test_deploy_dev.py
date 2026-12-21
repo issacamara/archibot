@@ -203,7 +203,7 @@ def test_workflow_triggers_and_least_privilege():
     on = wf.get("on") or wf[True]
     assert on["push"]["branches"] == ["development"] and "workflow_dispatch" in on
     assert wf["permissions"] == {"contents": "read"}
-    assert list(wf["jobs"]) == ["deploy"]
+    assert list(wf["jobs"]) == ["deploy", "worker"]  # worker: issue #101 rollout
     assert wf["jobs"]["deploy"]["permissions"] == {
         "contents": "read",
         "id-token": "write",

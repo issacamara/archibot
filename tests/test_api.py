@@ -306,14 +306,14 @@ def test_daily_cap_429_on_n_plus_1():
 
 
 def test_daily_cap_resets_next_utc_day(monkeypatch):
-    import archivist.api as api
+    from datetime import UTC, datetime
 
-    day = ["2026-12-01"]
-    monkeypatch.setattr(api, "_utc_day", lambda: day[0])
+    day = [datetime(2026, 12, 1, 23, 59, tzinfo=UTC)]
     c = TestClient(make_app(limit=1))
+    c.app.state.usage.now = lambda: day[0]
     assert c.post("/api/ask", headers=IAP, json=ask_body()).status_code == 200
     assert c.post("/api/ask", headers=IAP, json=ask_body()).status_code == 429
-    day[0] = "2026-12-02"
+    day[0] = datetime(2026, 12, 2, 0, 0, tzinfo=UTC)
     assert c.post("/api/ask", headers=IAP, json=ask_body()).status_code == 200
 
 

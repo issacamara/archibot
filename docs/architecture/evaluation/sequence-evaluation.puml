@@ -1,0 +1,34 @@
+@startuml
+actor Owner
+participant API
+database Firestore
+queue Tasks
+participant Worker
+participant OpenRouter
+Owner -> API : Start
+API -> Firestore : Snapshot and queue intent
+API -> Tasks : Enqueue answer
+API --> Owner : 202 Run
+loop Each unfinished stage
+ Tasks -> Worker : OIDC dispatch
+ Worker -> Firestore : Check controls, lease and reserve
+ alt Paused, cancelled or stale
+  Worker --> Tasks : Acknowledge without call
+ else Quota exhausted
+  Worker -> Firestore : Persist stage and wake time
+  Worker -> Tasks : Schedule wake
+ else Allowed
+  Worker -> OpenRouter : Answer or independent judge
+  OpenRouter --> Worker : Response or failure
+  Worker -> Firestore : Save result and recheck controls
+  opt More work allowed
+   Worker -> Tasks : Dispatch next intent
+  end
+ end
+end
+loop Recurring reconciliation
+ Tasks -> Worker : OIDC reconcile
+ Worker -> Tasks : Schedule successor first
+ Worker -> Firestore : Recover expired leases, flag uncertain attempts, send unsent intents, write heartbeat
+end
+@enduml

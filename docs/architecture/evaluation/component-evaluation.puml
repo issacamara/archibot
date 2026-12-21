@@ -1,0 +1,17 @@
+@startuml
+title Evaluation dispatch and stage persistence
+actor Owner
+component "Run API" as API
+queue "Cloud Tasks" as Tasks
+component "Cloud Run worker" as Worker
+database Firestore
+cloud OpenRouter
+storage "GCS index" as Index
+Owner --> API : IAP
+API --> Firestore : Save run
+API --> Tasks : Queue stage
+Tasks --> Worker : OIDC
+Worker --> Firestore : Checkpoint
+Worker --> Index : Read version
+Worker --> OpenRouter : Answer or judge
+@enduml

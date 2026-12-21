@@ -13,9 +13,21 @@ import pytest
 import uvicorn
 
 from archivist.api import Settings, create_app
+from archivist.catalog import Catalog
 from archivist.models import ModelClient
-from tests.fakes import EMBED, FALLBACK, PRIMARY, FakeClock, FakeTransport
+from tests.fake_docstore import FakeDocStore
+from tests.fakes import (
+    EMBED,
+    FALLBACK,
+    PRIMARY,
+    FakeCatalogStore,
+    FakeClock,
+    FakePreferenceStore,
+    FakeTransport,
+)
 from tests.index.test_retrieval import make_store, unit
+from tests.runs.engine_env import FakeQueue
+from tests.runs.test_judging import V1
 
 OWNER = "owner@example.com"
 CITED = {
@@ -25,8 +37,27 @@ CITED = {
 }
 
 
+class Listing:
+    """OpenRouter listing stub: a payload, or None for an unreachable provider."""
+
+    def __init__(self, payload):
+        self.payload = payload
+
+    def __call__(self, url, timeout):
+        if self.payload is None:
+            raise OSError("provider unreachable")
+        return self.payload
+
+
 @pytest.fixture
-def live(monkeypatch):
+def catalog_listing():
+    """Override per module to expose models; by default the catalog is unavailable
+    (no model controls), so the Ask journeys never reach the real OpenRouter."""
+    return None
+
+
+@pytest.fixture
+def live(monkeypatch, catalog_listing):
     assert os.environ.get("FIRESTORE_EMULATOR_HOST"), "Start the Firestore emulator"
     assert Path("web/dist/index.html").is_file(), "Build the web UI before running E2E"
     from google.cloud import firestore
@@ -37,12 +68,20 @@ def live(monkeypatch):
     entries = db.collection("entries")
     clock = FakeClock()
     transport = FakeTransport({EMBED: [[unit(0)]], PRIMARY: [json.dumps(CITED)]})
+    preferences = FakePreferenceStore()
+    queue = FakeQueue()  # runs stay queued: no worker, so no provider calls
+    docs = FakeDocStore()
     app = create_app(
         Settings(frozenset({OWNER})),
         store=make_store([unit(0)]),
         embedding_model=EMBED,
         embedding_dims=4,
         model_client=ModelClient(transport, PRIMARY, FALLBACK, EMBED, now=clock),
+        catalog=Catalog(FakeCatalogStore(), Listing(catalog_listing), clock),
+        preference_store=preferences,
+        doc_store=docs,
+        task_queue=queue,
+        current_index=lambda: V1,
     )
     config = uvicorn.Config(app, host="127.0.0.1", log_level="warning")
     server = uvicorn.Server(config)
@@ -62,7 +101,10 @@ def live(monkeypatch):
                 entries=entries,
                 transport=transport,
                 clock=clock,
-                cap=app.state.cap,
+                usage=app.state.usage,
+                preferences=preferences,
+                queue=queue,
+                docs=docs,
             )
         finally:
             server.should_exit = True

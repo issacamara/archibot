@@ -6,3 +6,7 @@ owner_email = "owner@example.com"
 # Tuning (BR-010 owner trial): change here or through DEV_TF_EXTRA_VARS, never by editing the service env by hand.
 # ask_min_score = 0.30   # 0 to 1
 # ask_top_k     = 8      # integer 1 to 20
+# Evaluation worker (#101); the timing variables must keep: worker timeout < lease TTL < retry min backoff.
+# evaluation_daily_limit          = 150   # share of ask_daily_limit
+# worker_request_timeout_seconds  = 540
+# tasks_retry_min_backoff_seconds = 660

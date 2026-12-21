@@ -11,6 +11,14 @@ export type ModelInfo = Schemas["ModelInfo"];
 export type ModelCatalog = Schemas["ModelCatalog"];
 export type Settings = Schemas["Settings"];
 export type SettingsUpdate = Schemas["SettingsUpdate"];
+export type EvaluationQuestion = Schemas["EvaluationQuestion"];
+export type QuestionBank = Schemas["QuestionBank"];
+export type Run = Schemas["Run"];
+export type RunPage = Schemas["RunPage"];
+export type RunDetail = Schemas["RunDetail"];
+export type ItemSummary = Schemas["ItemSummary"];
+export type EvaluationStart = Schemas["EvaluationStart"];
+export type EvaluationAction = Schemas["EvaluationAction"];
 
 /** Non-2xx response; `code` is the contract Error.error value when the body had one. */
 export class ApiError extends Error {
@@ -63,3 +71,18 @@ export const getSettings = () => send<Settings>("GET", "/api/settings");
 /** The Settings version is the ETag, so If-Match is built from it as a quoted integer. */
 export const saveSettings = (req: SettingsUpdate, version: number) =>
   send<Settings>("PUT", "/api/settings", req, { "If-Match": `"${version}"` });
+
+export const listQuestions = () => send<QuestionBank>("GET", "/api/evaluation/questions");
+/** Same key and body return the same run, so a retried start never creates a second one. */
+export const startRun = (req: EvaluationStart, key: string) =>
+  send<Run>("POST", "/api/evaluations", req, { "Idempotency-Key": key });
+export const listRuns = (cursor?: string | null) =>
+  send<RunPage>("GET", `/api/evaluations${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
+export const getRun = (id: string) =>
+  send<RunDetail>("GET", `/api/evaluations/${encodeURIComponent(id)}`);
+export const runAction = (id: string, req: EvaluationAction, key: string) =>
+  send<Run>("POST", `/api/evaluations/${encodeURIComponent(id)}/actions`, req, {
+    "Idempotency-Key": key,
+  });
+export const deleteRun = (id: string) =>
+  send<void>("DELETE", `/api/evaluations/${encodeURIComponent(id)}`);

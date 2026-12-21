@@ -15,6 +15,7 @@ import uvicorn
 from archivist.api import Settings, create_app
 from archivist.catalog import Catalog
 from archivist.models import ModelClient
+from tests.fake_docstore import FakeDocStore
 from tests.fakes import (
     EMBED,
     FALLBACK,
@@ -25,6 +26,8 @@ from tests.fakes import (
     FakeTransport,
 )
 from tests.index.test_retrieval import make_store, unit
+from tests.runs.engine_env import FakeQueue
+from tests.runs.test_judging import V1
 
 OWNER = "owner@example.com"
 CITED = {
@@ -66,6 +69,7 @@ def live(monkeypatch, catalog_listing):
     clock = FakeClock()
     transport = FakeTransport({EMBED: [[unit(0)]], PRIMARY: [json.dumps(CITED)]})
     preferences = FakePreferenceStore()
+    queue = FakeQueue()  # runs stay queued: no worker, so no provider calls
     app = create_app(
         Settings(frozenset({OWNER})),
         store=make_store([unit(0)]),
@@ -74,6 +78,9 @@ def live(monkeypatch, catalog_listing):
         model_client=ModelClient(transport, PRIMARY, FALLBACK, EMBED, now=clock),
         catalog=Catalog(FakeCatalogStore(), Listing(catalog_listing), clock),
         preference_store=preferences,
+        doc_store=FakeDocStore(),
+        task_queue=queue,
+        current_index=lambda: V1,
     )
     config = uvicorn.Config(app, host="127.0.0.1", log_level="warning")
     server = uvicorn.Server(config)
@@ -95,6 +102,7 @@ def live(monkeypatch, catalog_listing):
                 clock=clock,
                 usage=app.state.usage,
                 preferences=preferences,
+                queue=queue,
             )
         finally:
             server.should_exit = True

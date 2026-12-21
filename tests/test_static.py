@@ -29,7 +29,17 @@ def make_client(dist, **kw):
     return TestClient(create_app(s, static_dir=dist), **kw)
 
 
-@pytest.mark.parametrize("path", ["/", "/saved", "/settings"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/",
+        "/saved",
+        "/settings",
+        "/evaluations",
+        "/evaluations/new",
+        "/evaluations/run-abc123",
+    ],
+)
 def test_client_routes_return_index_html_without_identity(dist, path):
     r = make_client(dist).get(path)
     assert r.status_code == 200 and r.text == INDEX
@@ -39,7 +49,7 @@ def test_client_routes_return_index_html_without_identity(dist, path):
 
 def test_head_allowed_on_client_routes(dist):
     c = make_client(dist)
-    for path in ("/", "/saved", "/settings"):
+    for path in ("/", "/saved", "/settings", "/evaluations", "/evaluations/abc"):
         r = c.head(path)
         assert r.status_code == 200
         assert r.headers["content-type"].startswith("text/html")

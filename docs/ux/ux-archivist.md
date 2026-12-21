@@ -43,7 +43,7 @@ Constraints from the BRD that shape the UI: every answer carries a citation (BR-
 
 Source: `docs/ux/journey-archivist-ask-and-keep.puml`. Primary task: ask, verify, optionally keep. Secondary: review, edit, delete saved answers.
 
-Navigation: two top-level destinations in one header, "Ask" (default, entry point) and "Saved answers" (with count). Plus one optional destination, "Trial", only for the BR-010 trial (see UX-019). No other pages. Each destination has its own URL so browser Back and reload work; the Ask screen keeps nothing across reload (BR-006), so reload returns to the empty state.
+Navigation: three top-level destinations in one header, "Ask" (default, entry point), "Saved answers" (with count) and "Settings" (model choices, added by issue #98 for BR-017). Plus one optional destination, "Trial", only for the BR-010 trial (see UX-019). No other pages. Each destination has its own URL so browser Back and reload work; the Ask screen keeps nothing across reload (BR-006), so reload returns to the empty state.
 
 Entry: the private link opens Ask. Exit: closing the tab; no logout exists and none is shown.
 
@@ -63,6 +63,12 @@ Interactions: mode change before asking only; changing mode after an answer keep
 ### Screen B: Saved answers
 
 A list, newest first. Each row: question, answer text (collapsed to a few lines with "Show more"), citation, buttons "Edit" and "Delete" (UX-015). Empty state: "No saved answers yet. Save an answer from the Ask screen." with a link to Ask. Editing is inline in the row (UX-016). Delete opens a confirmation dialog (UX-017).
+
+### Screen D: Settings and the Ask model control (BR-017, UX-021 to UX-027; issue #98)
+
+Implemented in `web/src/screens/SettingsScreen.tsx` and `AskScreen.tsx` against `/api/settings`, `/api/models` and `/api/models/refresh`. Settings shows separate default answer and judge model selects, an explicit "Allow paid models" opt-in (off by default), a searchable model list with provider, price per million tokens, context length, Free or Paid, New, Price changed and Unavailable tags, Free / Paid / All filters, a Favorite toggle, a Free fallback toggle (available models with a known zero price only), a manual "Refresh model list" and "Save settings". Saving sends `If-Match` with the settings version; a stale version (412) keeps the local edits and offers "Keep my edits and continue" or "Discard and reload"; a rejected save (422) shows the server message. Paid or unavailable choices are disabled with a text reason. Favorites group first.
+
+Ask gains an "Answer model" select (owner only; hidden when settings or the catalog cannot be loaded) that starts at the saved default, groups favorites first, disables paid models without opt-in, and offers "Automatic (free models)" which sends no `answer_model`. A saved default that is no longer available falls back to automatic with a visible note. Every result that requested a model states "Answered by X", or "Fallback used. Answered by X instead of Y because ..." with the reason, or that no model was called. A 429 states the UTC reset time from `Retry-After` and hides Retry; a 422 asks for another model and keeps the question. The control and Settings are operable by keyboard at 375 px with text (not colour) distinguishing states. Source: `docs/ux/state-archivist-settings.puml` (PlantUML only; Archify is not installed here, recorded as a known gap).
 
 ### Screen C: Trial (optional, BR-010)
 

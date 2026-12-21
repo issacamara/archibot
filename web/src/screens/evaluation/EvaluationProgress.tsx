@@ -93,10 +93,12 @@ export function EvaluationProgress({ runId }: { runId: string }) {
   async function act(action: Action, item_ids?: string[]) {
     if (!detail) return;
     const sig = `${action}:${(item_ids ?? []).join(",")}`;
-    // The server records the key only after an action succeeds. So a retry after an outcome
-    // the owner could not see (network error, 5xx, lost response) reuses the key and is applied
-    // at most once. The key is dropped on success and on a definitive 4xx refusal (nothing was
-    // applied, and the next attempt is a new decision).
+    // The server records the key only after an action succeeds. A key is kept only after an
+    // outcome the owner could not see (network error, 5xx, 408, 425), so the same action retried
+    // right away is applied at most once. Any other attempt clears every kept key first: a later
+    // different action, or the same one after something else succeeded, must never replay an
+    // old key. A success and a definitive 4xx refusal (nothing applied) leave no key behind.
+    for (const k of [...keys.current.keys()]) if (k !== sig) keys.current.delete(k);
     if (!keys.current.has(sig)) keys.current.set(sig, crypto.randomUUID());
     setBusy(action);
     setProblem(null);
@@ -106,13 +108,15 @@ export function EvaluationProgress({ runId }: { runId: string }) {
         item_ids ? { action, item_ids } : { action },
         keys.current.get(sig)!,
       );
-      keys.current.delete(sig);
+      keys.current.clear();
       setDetail({ ...detail, run });
       setNotice(DONE_WORD[action]);
       setCancelling(null);
       void fetchRun();
     } catch (e) {
-      if (e instanceof ApiError && e.status >= 400 && e.status < 500) keys.current.delete(sig);
+      const unknown = e instanceof ApiError && (e.status === 408 || e.status === 425);
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500 && !unknown)
+        keys.current.delete(sig);
       setProblem(problemFrom(e, `${action[0].toUpperCase()}${action.slice(1)}`));
       setCancelling(null);
       if (e instanceof ApiError && (e.status === 409 || e.status === 404)) void fetchRun();

@@ -262,6 +262,43 @@ describe("AC-1 and AC-2 progress", () => {
       expect(keys()[1]).not.toBe(keys()[0]);
     });
 
+    test("a key kept after a 503 is not replayed by a later pause", async () => {
+      let state: "running" | "paused" = "running";
+      let n = 0;
+      const user = mount("/evaluations/run-1", {
+        [`GET ${runUrl}`]: getRun(() => detail(run({ state }), THREE)),
+        [`POST ${runUrl}/actions`]: (c) => {
+          const action = (c.body as { action: string }).action;
+          if (n++ === 0) {
+            state = "paused"; // the server applied it but the answer was lost
+            return err(503, "busy", "busy");
+          }
+          state = action === "pause" ? "paused" : "running";
+          return [202, run({ state })];
+        },
+      });
+      await pause(user);
+      await screen.findByRole("alert");
+      await act(() => vi.advanceTimersByTimeAsync(3100)); // the next poll shows the paused run
+      await user.click(await screen.findByRole("button", { name: "Resume" }));
+      await user.click(await screen.findByRole("button", { name: "Pause" }));
+      const k = calls.filter((c) => c.method === "POST").map((c) => c.headers["Idempotency-Key"]);
+      expect(k).toHaveLength(3);
+      expect(new Set(k).size).toBe(3);
+    });
+
+    test.each([408, 425])("a %i keeps the key like an unknown outcome", async (status) => {
+      let n = 0;
+      const { user, keys } = keyed(() =>
+        n++ === 0 ? err(status, "validation", "x") : [202, run({ state: "paused" })],
+      );
+      await pause(user);
+      await screen.findByRole("alert");
+      await user.click(screen.getByRole("button", { name: "Pause" }));
+      await waitFor(() => expect(keys()).toHaveLength(2));
+      expect(keys()[1]).toBe(keys()[0]);
+    });
+
     test("after a success the next action gets a new key", async () => {
       let state: "running" | "paused" = "running";
       const user = mount("/evaluations/run-1", {

@@ -23,9 +23,13 @@ locals {
   # grants it on the runtime and ingest service accounts it creates (resource level).
   deployer_roles = [
     "roles/artifactregistry.admin",
+    "roles/cloudtasks.admin",
     "roles/datastore.owner",
     "roles/iap.admin",
     "roles/iam.serviceAccountAdmin",
+    "roles/logging.configWriter",
+    "roles/monitoring.alertPolicyEditor",
+    "roles/monitoring.notificationChannelEditor",
     "roles/resourcemanager.projectIamAdmin",
     "roles/run.admin",
     "roles/secretmanager.admin",
@@ -178,8 +182,8 @@ resource "google_project_iam_member" "planner_viewer" {
   member  = "serviceAccount:${google_service_account.planner.email}"
 }
 
-# roles/viewer lacks these four read permissions, which `terraform plan` refresh needs in infra/app
-# (corpus bucket, bucket IAM members, IAP web Cloud Run IAM members). Read-only metadata and IAM policy
+# roles/viewer lacks these read permissions, which `terraform plan` refresh needs in infra/app
+# (corpus bucket, bucket IAM members, IAP web Cloud Run IAM members, the evaluation queue IAM members). Read-only metadata and IAM policy
 # reads only: no object data, no secrets, no writes.
 resource "google_project_iam_custom_role" "planner_extra" {
   project     = var.project_id
@@ -191,6 +195,7 @@ resource "google_project_iam_custom_role" "planner_extra" {
     "storage.buckets.getIamPolicy",
     "iap.web.getIamPolicy",
     "iap.webServices.getIamPolicy",
+    "cloudtasks.queues.getIamPolicy",
   ]
 }
 

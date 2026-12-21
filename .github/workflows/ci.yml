@@ -156,6 +156,34 @@ jobs:
           print("image check ok")
           PY
 
+      # #101: the worker runs from the same image with its own command (docs/architecture/evaluation/worker.md).
+      # Start it as Cloud Run would, check /health, and check that an unauthenticated stage or reconcile call is
+      # never accepted (the OIDC verification itself is covered by tests/test_worker_app.py).
+      - name: Worker image check, start command and rejected call
+        if: hashFiles('Dockerfile') != ''
+        run: |
+          set -euo pipefail
+          cid="$(docker run -d -p 18080:8080 \
+            -e WORKER_URL=https://archivist-worker.example.invalid \
+            -e TASKS_SERVICE_ACCOUNT=tasks@project.iam.gserviceaccount.com \
+            -e GOOGLE_CLOUD_PROJECT=project -e TASKS_LOCATION=europe-west1 -e TASKS_QUEUE=archivist-evaluation \
+            -e CORPUS_BUCKET=bucket -e ALLOWED_PRINCIPALS=owner@example.com \
+            -e MODEL_BACKEND=gemini_api -e GEMINI_API_KEY=unused \
+            -e PRIMARY_MODEL_ID=a -e FALLBACK_MODEL_ID=b -e EMBEDDING_MODEL_ID=c \
+            archivist:ci uvicorn --factory archivist.worker_app:create_app --host 0.0.0.0 --port 8080 --no-access-log)"
+          trap 'docker logs "$cid" | tail -n 20; docker rm -f "$cid" >/dev/null' EXIT
+          for _ in $(seq 1 30); do
+            [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/health)" = 200 ] && break
+            sleep 1
+          done
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/health)" = 200 ]
+          for path in /internal/evaluation-stage /internal/evaluation-reconcile; do
+            code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+              -d '{"run_id":"r","item_id":"i","stage":"answer","revision":1}' "http://127.0.0.1:18080${path}")"
+            echo "POST ${path} without a token: ${code}"
+            [ "$code" -ge 400 ]
+          done
+
   security:
     runs-on: ubuntu-latest
     steps:

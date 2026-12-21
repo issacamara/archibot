@@ -203,7 +203,7 @@ def test_workflow_triggers_branch_guard_and_least_privilege():
     on = wf.get("on") or wf[True]
     assert on["push"]["branches"] == ["main"] and "workflow_dispatch" in on
     assert wf["permissions"] == {"contents": "read"}
-    assert list(wf["jobs"]) == ["deploy"]
+    assert list(wf["jobs"]) == ["deploy", "worker"]  # worker: issue #101 rollout
     job = wf["jobs"]["deploy"]
     assert job["if"] == "github.ref == 'refs/heads/main'"
     assert job["permissions"] == {"contents": "read", "id-token": "write"}

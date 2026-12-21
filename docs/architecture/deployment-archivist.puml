@@ -17,6 +17,8 @@ cloud "GCP project dev-archibot (europe-west1)" as DEV {
   component "IAP (native, owner-created OAuth client)\nowner + deployer SA" as DIAP
   node "Cloud Run service archivist\ncandidate tag -> 100% traffic\ninvoker: IAP service agent only" as DRUN
   node "Cloud Run job archivist-ingest" as DJOB
+  node "Private Cloud Run worker archivist-worker\ninternal ingress, OIDC invoker archivist-tasks only" as DWRK
+  queue "Cloud Tasks archivist-evaluation\n+ stale heartbeat alert" as DQ
   database "Firestore (PITR off)" as DFS
   storage "corpus bucket (real book)" as DGCS
   component "Secret Manager\ngemini-api-key, iap-oauth-client-secret" as DSM
@@ -29,6 +31,8 @@ cloud "GCP project prod-archibot (europe-west1)" as PROD {
   component "IAP (native, owner-created OAuth client)\nowner + deployer SA" as PIAP
   node "Cloud Run service archivist\ncandidate tag -> 100% traffic\ninvoker: IAP service agent only" as PRUN
   node "Cloud Run job archivist-ingest" as PJOB
+  node "Private Cloud Run worker archivist-worker\ninternal ingress, OIDC invoker archivist-tasks only" as PWRK
+  queue "Cloud Tasks archivist-evaluation\n+ stale heartbeat alert" as PQ
   database "Firestore (PITR off)" as PFS
   storage "corpus bucket (real book)" as PGCS
   component "Secret Manager\ngemini-api-key, iap-oauth-client-secret" as PSM
@@ -62,8 +66,16 @@ PRUN --> PGCS
 PRUN --> PSM
 PRUN --> GAPI : primary, then fallback model
 DJOB --> DGCS
+DRUN --> DQ : create tasks
+DQ --> DWRK : OIDC
+DWRK --> DFS
+DWRK --> DGCS
 DJOB --> GAPI : embed
 PJOB --> PGCS
+PRUN --> PQ : create tasks
+PQ --> PWRK : OIDC
+PWRK --> PFS
+PWRK --> PGCS
 PJOB --> GAPI : embed
 note bottom of PROD : Rollback: update-traffic to previous revision;\nindex rollback: move index/current pointer;\nsaved entries: no recovery except a manual export
 @enduml

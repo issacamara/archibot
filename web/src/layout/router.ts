@@ -1,10 +1,14 @@
 import { useEffect, useState } from "react";
 
-export type Path = "/" | "/saved" | "/settings";
+export type Path =
+  "/" | "/saved" | "/settings" | "/evaluations" | "/evaluations/new" | `/evaluations/${string}`;
+
+const FIXED = ["/saved", "/settings", "/evaluations", "/evaluations/new"];
 
 const current = (): Path => {
-  const p = window.location.pathname;
-  return p === "/saved" || p === "/settings" ? p : "/";
+  const p = window.location.pathname.replace(/(.)\/$/, "$1");
+  if (FIXED.includes(p)) return p as Path;
+  return /^\/evaluations\/[^/]+$/.test(p) ? (p as Path) : "/";
 };
 
 export function navigate(to: Path) {
@@ -12,7 +16,7 @@ export function navigate(to: Path) {
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
 
-/** Three routes via history.pushState; no router library (SAD). */
+/** Client routes via history.pushState; no router library (SAD). */
 export function usePath(): Path {
   const [path, setPath] = useState(current);
   useEffect(() => {
@@ -22,3 +26,9 @@ export function usePath(): Path {
   }, []);
   return path;
 }
+
+/** The run id of /evaluations/{id}, or null for every other path. */
+export const runIdOf = (p: Path): string | null => {
+  const m = /^\/evaluations\/([^/]+)$/.exec(p);
+  return m && m[1] !== "new" ? decodeURIComponent(m[1]) : null;
+};

@@ -711,3 +711,62 @@ button[aria-disabled="true"] {
     grid-template-columns: 1fr;
   }
 }
+
+/* Evaluation screens */
+.runs,
+.items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.runs > .run {
+  margin-bottom: 1rem;
+}
+.item {
+  padding: 0.7rem 0;
+  border-top: 1px solid var(--line);
+}
+.item:first-child {
+  border-top: 0;
+}
+.item p {
+  margin: 0.25rem 0;
+}
+progress {
+  width: 100%;
+  height: 0.9rem;
+  accent-color: var(--primary);
+}
+.cat {
+  border-top: 1px solid var(--line);
+  padding: 0.4rem 0;
+}
+.cat summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  font-weight: 700;
+}
+.cat summary:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+fieldset.qs {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.qs .check {
+  align-items: flex-start;
+  padding: 0.3rem 0;
+}
+.qs label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.qid {
+  font-weight: 700;
+  color: var(--muted);
+}

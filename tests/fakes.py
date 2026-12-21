@@ -130,7 +130,9 @@ class FakePreferenceStore:
         return self.docs.get(owner)
 
     def put(self, owner, doc, expected_version):
-        current = self.docs.get(owner, {}).get("version", 0)
+        from archivist.preferences import stored_version
+
+        current = stored_version(self.docs.get(owner))
         if current != expected_version:
             return False
         self.docs[owner] = dict(doc)

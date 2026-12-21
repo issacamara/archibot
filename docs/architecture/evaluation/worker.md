@@ -1,6 +1,6 @@
 # Durable worker implementation notes (issue #96)
 
-Implements the execution half of [design v2](design-v2.md) and the private worker in [contracts](contracts.md) (BR-019, BR-022, ADR-012). Code: `archivist/engine.py` (dispatch, leases, controls, recovery), `archivist/stages.py` (answer and judge stages), `archivist/cloudtasks.py` (queue client), `archivist/worker_app.py` (private HTTP surface). No public `/api` contract, OpenAPI or generated-type change: the owner endpoints that call the controls are #97, and the queue, worker service and IAM are #101.
+Implements the execution half of [design v2](design-v2.md) and the private worker in [contracts](contracts.md) (BR-019, BR-022, ADR-012). Code: `archivist/engine.py` (dispatch, leases, controls, recovery), `archivist/stages.py` (answer and judge stages), `archivist/cloudtasks.py` (queue client), `archivist/worker_app.py` (private HTTP surface). No public `/api` contract, OpenAPI or generated-type change in #96: the owner endpoints that call the controls are #97 (now implemented), and the queue, worker service and IAM are #101.
 
 ## Dispatch and leases
 - Each checkpoint (a saved attempt) records the next **intent** (`item`, `stage`, `dispatch revision`, optional `not_before`) on the run document in the same transaction. The task is sent after commit as `eval-{run}-{revision}`; Cloud Tasks treats a repeated name as created. A failed send leaves the intent unsent for `dispatch` or reconciliation.

@@ -57,6 +57,13 @@ class PreferenceStore(Protocol):
         ...
 
 
+def stored_version(doc: object) -> int:
+    """The version of a stored document; anything malformed counts as 0 (never saved),
+    so a damaged document can be replaced by the owner's next compare-and-set save."""
+    v = doc.get("version") if isinstance(doc, dict) else None
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+
+
 def _doc_id(owner: str) -> str:
     return hashlib.sha256(owner.strip().lower().encode()).hexdigest()
 
@@ -79,7 +86,7 @@ class FirestorePreferenceStore:
         @self._fs.transactional
         def run(tx) -> bool:
             snap = ref.get(transaction=tx)
-            current = (snap.to_dict() or {}).get("version", 0) if snap.exists else 0
+            current = stored_version(snap.to_dict()) if snap.exists else 0
             if current != expected_version:
                 return False
             tx.set(ref, doc)

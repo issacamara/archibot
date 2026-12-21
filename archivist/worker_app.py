@@ -19,9 +19,10 @@ from dataclasses import dataclass
 from typing import Literal
 
 from fastapi import FastAPI, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from archivist import judging, quota
 from archivist.catalog import Catalog, FirestoreCatalogStore
@@ -147,15 +148,20 @@ def create_app(
     holder: dict = {"engine": engine, "verify": verify}
     lock = threading.Lock()
 
-    def parts() -> tuple[Engine, Callable[[str], bool]]:
+    def verifier() -> Callable[[str], bool]:
         with lock:
-            if holder["engine"] is None or holder["verify"] is None:
+            if holder["verify"] is None:
                 s = settings or WorkerSettings.from_env()
-                holder["engine"] = holder["engine"] or build_engine(s)
-                holder["verify"] = holder["verify"] or google_oidc_verifier(
+                holder["verify"] = google_oidc_verifier(
                     s.audience, s.tasks_service_account
                 )
-            return holder["engine"], holder["verify"]
+            return holder["verify"]
+
+    def get_engine() -> Engine:
+        with lock:
+            if holder["engine"] is None:
+                holder["engine"] = build_engine(settings or WorkerSettings.from_env())
+            return holder["engine"]
 
     app = FastAPI(
         title="Archibot evaluation worker",
@@ -165,13 +171,25 @@ def create_app(
     )
 
     def authenticate(request: Request) -> Engine:
-        eng, check = parts()
+        # the token is verified before any engine or client is built: an unauthenticated
+        # or wrong caller gets 401/403 even when the worker is misconfigured or has no
+        # credentials, and never triggers a build
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
         if scheme.lower() != "bearer" or not token:
             raise Denied(401)
-        if not check(token):
+        try:
+            verify_token = verifier()
+        except RuntimeError:
+            # unconfigured worker: it cannot verify anyone, so nobody is authenticated
+            raise Denied(401) from None
+        try:
+            ok = verify_token(token)
+        except Exception as e:  # e.g. a Google transport error: fail closed, retryable
+            log.error("verify_error type=%s", type(e).__name__)
+            raise Denied(503) from None
+        if not ok:
             raise Denied(403)
-        return eng
+        return get_engine()
 
     @app.exception_handler(Denied)
     async def _denied(_: Request, exc: Denied):
@@ -189,13 +207,19 @@ def create_app(
         return {"status": "ok"}
 
     @app.post(STAGE_PATH)
-    def stage(task: StageTask, request: Request):
-        eng = authenticate(
-            request
-        )  # after body parsing: a bad body from Tasks is a 422
+    async def stage(request: Request):
+        # authentication first, so an unauthenticated caller never learns about body
+        # validation (401/403, not 422); the body is parsed only for a verified caller
+        eng = await run_in_threadpool(authenticate, request)
         try:
-            outcome = eng.handle_stage(
-                task.run_id, task.item_id, task.stage, task.revision
+            task = StageTask.model_validate_json(await request.body())
+        except ValidationError:
+            return JSONResponse({"error": "validation"}, status_code=422)
+        try:
+            # blocking engine work runs off the event loop, so /health and other
+            # requests stay responsive during a long stage
+            outcome = await run_in_threadpool(
+                eng.handle_stage, task.run_id, task.item_id, task.stage, task.revision
             )
         except Exception as e:  # never printed beyond its type
             log.error("stage_error type=%s", type(e).__name__)

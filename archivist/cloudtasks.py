@@ -1,8 +1,10 @@
 """Cloud Tasks over its REST API (no extra dependency): authenticated HTTP tasks.
 
 Each task is a POST to the private worker with an OIDC token for the queue's service
-account. Names are deterministic per dispatch revision, so a repeated create is
-ALREADY_EXISTS (409), which counts as success.
+account. Every task carries a dispatch deadline below the 600 s stage lease (the queue
+cannot set it; the default would equal the lease). Names are deterministic per
+dispatch revision, so a repeated create is ALREADY_EXISTS (409), which counts as
+success.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from datetime import UTC, datetime
 
 API = "https://cloudtasks.googleapis.com/v2"
 SCOPE = "https://www.googleapis.com/auth/cloud-platform"
+DISPATCH_DEADLINE = "570s"  # above the 540 s Cloud Run timeout, below the 600 s lease
 
 
 class TaskQueueError(Exception):
@@ -62,6 +65,7 @@ class CloudTasksQueue:
                 "oidcToken": {"serviceAccountEmail": self._sa, "audience": self._url},
             },
         }
+        task["dispatchDeadline"] = DISPATCH_DEADLINE
         if schedule_time is not None:
             when = schedule_time.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             task["scheduleTime"] = when

@@ -6,9 +6,12 @@ locals {
   apis = [
     "artifactregistry.googleapis.com",
     "cloudresourcemanager.googleapis.com",
+    "cloudtasks.googleapis.com",
     "firestore.googleapis.com",
     "iam.googleapis.com",
     "iap.googleapis.com",
+    "logging.googleapis.com",
+    "monitoring.googleapis.com",
     "run.googleapis.com",
     "secretmanager.googleapis.com",
     "serviceusage.googleapis.com",
@@ -41,9 +44,11 @@ locals {
     ASK_DAILY_LIMIT    = tostring(var.ask_daily_limit)
     ASK_MIN_SCORE      = tostring(var.ask_min_score)
     ASK_TOP_K          = tostring(var.ask_top_k)
+    # Shared with the worker (150 of the 200 calls a UTC day by default); the API reads it for the evaluation counters.
+    EVALUATION_DAILY_LIMIT = tostring(var.evaluation_daily_limit)
     # The entries store reads it; set explicitly instead of relying on the metadata server.
     GOOGLE_CLOUD_PROJECT = var.project_id
-  })
+  }, local.worker_wiring)
 
   # ADR-008: with model_backend = "openrouter" the key comes from its own secret and env name.
   model_key_env = var.model_backend == "openrouter" ? "OPENROUTER_API_KEY" : "GEMINI_API_KEY"

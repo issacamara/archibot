@@ -284,3 +284,143 @@ jobs:
             echo "| Drift check exit code | ${DRIFT:-not run} |"
             echo "| Models | \`${models}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Issue #101: roll the private evaluation worker to the digest the dev job just verified, after the API shift.
+  # Terraform owns the worker (infra/app/worker.tf, env, timeout, account, queue); this job only rolls the image and
+  # command and moves traffic. Any failure here rolls the worker AND the API back, so the pair is never left split.
+  worker:
+    name: worker-dev
+    needs: deploy
+    if: needs.deploy.result == 'success' && needs.deploy.outputs.revision != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      REGION: europe-west1
+      SERVICE: archivist
+      WORKER_SERVICE: archivist-worker
+      GCP_WIF_PROVIDER: ${{ vars.DEV_GCP_WIF_PROVIDER }}
+      GCP_DEPLOYER_SA: ${{ vars.DEV_GCP_DEPLOYER_SA }}
+      GCP_PROJECT_ID: ${{ vars.DEV_GCP_PROJECT_ID }}
+      DIGEST: ${{ needs.deploy.outputs.digest }}
+      API_PREVIOUS: ${{ needs.deploy.outputs.previous_revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOYER_SA }}
+          create_credentials_file: true
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Record the serving worker revision and pin traffic to it
+        id: prev
+        run: |
+          set -euo pipefail
+          gcloud run services describe "$WORKER_SERVICE" --region "$REGION" --project "$GCP_PROJECT_ID" --format=json > "$RUNNER_TEMP/worker-before.json"
+          python3 scripts/deploy_dev.py serving-revision "$RUNNER_TEMP/worker-before.json" >/dev/null
+          prev="$(sed -n 's/^revision=//p' "$GITHUB_OUTPUT" | tail -n1)"
+          gcloud run services update-traffic "$WORKER_SERVICE" --region "$REGION" --project "$GCP_PROJECT_ID" --to-revisions="${prev}=100"
+
+      # The command is part of the worker contract (docs/architecture/evaluation/worker.md); the first apply runs a
+      # placeholder image, so the command and arguments are set here and Terraform ignores them.
+      - name: Deploy the worker candidate (no traffic)
+        id: candidate
+        run: |
+          set -euo pipefail
+          repo="${REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/archivist/archivist"
+          tag="wk-${GITHUB_SHA:0:7}"
+          gcloud run deploy "$WORKER_SERVICE" --image "${repo}@${DIGEST}" --region "$REGION" --project "$GCP_PROJECT_ID" \
+            --no-traffic --tag "$tag" --command=uvicorn \
+            --args=--factory,archivist.worker_app:create_app,--host,0.0.0.0,--port,8080,--no-access-log --quiet
+          gcloud run services describe "$WORKER_SERVICE" --region "$REGION" --project "$GCP_PROJECT_ID" --format=json > "$RUNNER_TEMP/worker-after.json"
+          echo "revision=$(jq -r '.status.latestCreatedRevisionName' "$RUNNER_TEMP/worker-after.json")" >> "$GITHUB_OUTPUT"
+          echo "service_url=$(jq -r '.status.url' "$RUNNER_TEMP/worker-after.json")" >> "$GITHUB_OUTPUT"
+          python3 scripts/deploy_dev.py candidate-url "$RUNNER_TEMP/worker-after.json" "$tag" >/dev/null
+
+      - name: Worker is private, scales to zero, OIDC-only and in contract
+        env:
+          REVISION: ${{ steps.candidate.outputs.revision }}
+        run: |
+          set -euo pipefail
+          python3 scripts/deploy_worker.py private "$RUNNER_TEMP/worker-after.json"
+          gcloud run services get-iam-policy "$WORKER_SERVICE" --region "$REGION" --project "$GCP_PROJECT_ID" --format=json > "$RUNNER_TEMP/worker-policy.json"
+          python3 scripts/deploy_worker.py invokers "$RUNNER_TEMP/worker-policy.json" "archivist-tasks@${GCP_PROJECT_ID}.iam.gserviceaccount.com"
+          gcloud run revisions describe "$REVISION" --region "$REGION" --project "$GCP_PROJECT_ID" --format=json > "$RUNNER_TEMP/worker-revision.json"
+          python3 scripts/deploy_worker.py command "$RUNNER_TEMP/worker-revision.json"
+
+      # The deployer is not an invoker, so even its own ID token for the worker audience must be denied.
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        id: idtoken
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOYER_SA }}
+          token_format: id_token
+          id_token_audience: ${{ steps.candidate.outputs.service_url }}
+          id_token_include_email: true
+          create_credentials_file: false
+          export_environment_variables: false
+
+      - name: Denied calls (no token and deployer token)
+        env:
+          DENIED_TOKEN: ${{ steps.idtoken.outputs.id_token }}
+          CANDIDATE_URL: ${{ steps.candidate.outputs.url }}
+          SERVICE_URL: ${{ steps.candidate.outputs.service_url }}
+        run: |
+          set -euo pipefail
+          python3 scripts/deploy_worker.py denied "$CANDIDATE_URL"
+          python3 scripts/deploy_worker.py denied "$SERVICE_URL"
+
+      - name: Shift worker traffic to the candidate
+        id: shift
+        env:
+          REVISION: ${{ steps.candidate.outputs.revision }}
+        run: |
+          set -euo pipefail
+          gcloud run services update-traffic "$WORKER_SERVICE" --region "$REGION" --project "$GCP_PROJECT_ID" --to-revisions="${REVISION}=100"
+
+      # Coordinated rollback: the worker returns to its previous revision (when it was shifted) and the API to the
+      # revision that served before this deployment.
+      - name: Roll back the worker and the API
+        if: failure()
+        env:
+          WORKER_PREVIOUS: ${{ steps.prev.outputs.revision }}
+          SHIFTED: ${{ steps.shift.outcome }}
+        run: |
+          set -uo pipefail
+          rc=0
+          if [ "$SHIFTED" != 'skipped' ] && [ -n "$WORKER_PREVIOUS" ]; then
+            gcloud run services update-traffic "$WORKER_SERVICE" --region "$REGION" --project "$GCP_PROJECT_ID" --to-revisions="${WORKER_PREVIOUS}=100" || rc=1
+          fi
+          if [ -n "$API_PREVIOUS" ]; then
+            gcloud run services update-traffic "$SERVICE" --region "$REGION" --project "$GCP_PROJECT_ID" --to-revisions="${API_PREVIOUS}=100" || rc=1
+          fi
+          # The image is not promotable when its worker rollout failed: drop the verified tag the API job added.
+          gcloud artifacts docker tags delete "${REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/archivist/archivist:verified-${GITHUB_SHA}" --quiet || rc=1
+          exit "$rc"
+
+      - name: Job summary
+        if: always()
+        env:
+          WORKER_REVISION: ${{ steps.candidate.outputs.revision }}
+          WORKER_PREVIOUS: ${{ steps.prev.outputs.revision }}
+          SHIFT: ${{ steps.shift.outcome }}
+        run: |
+          {
+            echo "### Worker dev"
+            echo
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| Image digest | \`${DIGEST}\` |"
+            echo "| Candidate worker revision | \`${WORKER_REVISION:-none}\` |"
+            echo "| Previous worker revision | \`${WORKER_PREVIOUS:-none}\` |"
+            echo "| API revision rolled back to on failure | \`${API_PREVIOUS:-none}\` |"
+            echo "| Worker traffic shift | ${SHIFT:-skipped} |"
+          } >> "$GITHUB_STEP_SUMMARY"

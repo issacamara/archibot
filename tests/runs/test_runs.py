@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from archivist import index_pins, ingest, runs
-from archivist.docstore import FirestoreDocStore
+from archivist.docstore import CommitExhausted, FirestoreDocStore
 from archivist.evaluation import load_bank
 from archivist.index_pins import PinRegistry
 from archivist.preferences import defaults
@@ -210,14 +210,28 @@ def test_concurrent_starts_create_one_run(env):
 
 
 def test_concurrent_replays_of_one_key_return_one_run(env):
-    results = []
-    threads = [
-        threading.Thread(target=lambda: results.append(env.start()["id"]))
-        for _ in range(6)
-    ]
+    """The invariant, not 'all six succeed': under contention a loser may exhaust the
+    store's commit attempts (a retryable 503 at the API), but there is never more than
+    one run, every success names it, and a retry then replays it."""
+    results, exhausted, other = [], [], []
+
+    def go():
+        try:
+            results.append(env.start()["id"])
+        except CommitExhausted:
+            exhausted.append(1)
+        except Exception as e:  # noqa: BLE001 - anything else breaks the invariant
+            other.append(repr(e))
+
+    threads = [threading.Thread(target=go) for _ in range(6)]
     [t.start() for t in threads]
     [t.join() for t in threads]
-    assert len(set(results)) == 1 and len(results) == 6
+    assert not other
+    assert len(results) + len(exhausted) == 6
+    assert len(set(results)) <= 1  # never two runs
+    final = env.start()["id"]  # a retry with the same key: the replay, or the first run
+    assert set(results) <= {final}
+    assert [r["id"] for r in env.svc.list(OWNER)["runs"]] == [final]
 
 
 # AC-1: owner history -----------------------------------------------------------------
@@ -484,3 +498,38 @@ def test_concurrent_start_and_cleanup_never_lose_the_index(env):
         t2 = threading.Thread(target=lambda: out.update(claimed=e.pins.claim([V1])))
         t1.start(), t2.start(), t1.join(), t2.join()
         assert bool(out["claimed"]) != bool(out["run"])  # exactly one side won
+
+
+def test_firestore_store_raises_commit_exhausted_when_attempts_run_out(monkeypatch):
+    """The store's give-up (nothing committed) is a typed error, not a bare ValueError;
+    other callback ValueErrors still pass through unchanged."""
+    from google.cloud import firestore
+
+    from archivist import docstore
+
+    calls = []
+
+    def exhausted(fn):
+        def run(tx):
+            calls.append(1)
+            raise ValueError("Failed to commit transaction in 20 attempts.")
+
+        return run
+
+    monkeypatch.setattr(firestore, "transactional", exhausted)
+    monkeypatch.setattr(docstore.time, "sleep", lambda s: None)
+    store = FirestoreDocStore("test-exhausted")
+    store._client = type("C", (), {"transaction": lambda self, **kw: object()})()
+    with pytest.raises(CommitExhausted):
+        store.transact(lambda tx: None)
+    assert len(calls) == FirestoreDocStore.OUTER_ATTEMPTS
+
+    def callback_bug(fn):
+        def run(tx):
+            raise ValueError("bad input")
+
+        return run
+
+    monkeypatch.setattr(firestore, "transactional", callback_bug)
+    with pytest.raises(ValueError, match="bad input"):
+        store.transact(lambda tx: None)

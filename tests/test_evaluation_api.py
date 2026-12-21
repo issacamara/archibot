@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from archivist import runs
 from archivist.api import Settings, create_app
+from archivist.docstore import CommitExhausted
 from archivist.models import ModelFailure
 from archivist.preferences import DEFAULT_ANSWER_MODEL, DEFAULT_JUDGE_MODEL, defaults
 from tests.fake_docstore import FakeDocStore
@@ -1024,3 +1025,108 @@ def test_a_run_error_after_the_commit_keeps_the_key_and_a_replay_does_not_reappl
     assert act(c, env.rid, "resume", "K2").json()["state"] != "paused"
     replay = act(c, env.rid, "pause", "K1")  # K1 is spent: not applied again
     assert replay.status_code == 202 and replay.json()["state"] != "paused"
+
+
+# Store commit exhaustion (issue #117, defects A and B) --------------------------------
+
+
+def exhaust_store(env, monkeypatch, fail_calls):
+    """Make the given 1-based `transact` calls (counted from now) raise what the
+    Firestore store raises after its attempts: nothing was committed."""
+    real, n = env.docs.transact, [0]
+
+    def transact(fn):
+        n[0] += 1
+        if n[0] in fail_calls:
+            raise CommitExhausted("ValueError")
+        return real(fn)
+
+    monkeypatch.setattr(env.docs, "transact", transact)
+
+
+def assert_retryable_503(r):
+    assert r.status_code == 503, r.text
+    assert r.json() == {
+        "error": "busy",
+        "message": "Evaluations are busy; retry shortly.",
+    }
+    assert int(r.headers["Retry-After"]) >= 1
+
+
+@pytest.mark.parametrize("method,path", ROUTES)
+def test_store_commit_exhaustion_is_a_retryable_503_on_every_route(
+    method, path, monkeypatch
+):
+    env, c = started()
+    path = path.replace("/r1", f"/{env.rid}")
+    exhaust_store(env, monkeypatch, set(range(1, 100)))
+    # a history read is not transactional: exhaustion there maps the same way
+    monkeypatch.setattr(
+        env.docs, "find", lambda *a: (_ for _ in ()).throw(CommitExhausted())
+    )
+    kw = {"headers": idem("any")} if method == "post" else {}
+    if method == "patch":
+        kw = {"headers": {"If-Match": '"0"'}}
+    body = {
+        "/api/evaluations": start_body(),
+        f"/api/evaluations/{env.rid}/actions": {"action": "pause"},
+    }.get(path, {"verdict": "pass"})
+    if method in ("post", "patch"):
+        kw["json"] = body
+    assert_retryable_503(getattr(c, method)(path, **kw))
+
+
+@pytest.mark.parametrize("action", ["pause", "cancel"])
+def test_action_exhausted_commit_releases_its_key_and_a_retry_applies_it_once(
+    action, monkeypatch
+):
+    """AC-1 / Defect A: the claim is made (call 1) and the action's commit exhausts
+    (call 2): nothing committed, so the key is released and the same key applies."""
+    env, c = started(ids=("Q01",))
+    exhaust_store(env, monkeypatch, {2})
+    first = act(c, env.rid, action, "k")
+    assert_retryable_503(first)
+    again = act(c, env.rid, action, "k")  # the same key, now applied
+    assert again.status_code == 202
+    assert again.json()["state"] == {"pause": "paused", "cancel": "cancelled"}[action]
+    replay = act(c, env.rid, action, "k")  # and now a spent key: a no-op replay
+    assert replay.status_code == 202 and replay.json() == again.json()
+
+
+def test_start_exhausted_commit_is_retryable_and_creates_one_run(monkeypatch):
+    docs = FakeDocStore()
+    c = make_api(docs=docs)
+    exhaust_store(type("E", (), {"docs": docs}), monkeypatch, {1})
+    assert_retryable_503(post_start(c, "s1"))
+    first = post_start(c, "s1")
+    assert first.status_code == 202
+    assert post_start(c, "s1").json()["id"] == first.json()["id"]
+    assert len(c.get("/api/evaluations").json()["runs"]) == 1
+
+
+def test_exhausted_read_after_the_commit_keeps_the_key_and_reports_the_commit(
+    monkeypatch,
+):
+    """Call 1 claim, 2 the commit, 3 the dispatch read, 4 the post-commit read: the
+    action is committed, so the key stays claimed and the response is not a 503."""
+    env, c = started(ids=("Q01",))
+    exhaust_store(env, monkeypatch, {4})
+    first = act(c, env.rid, "pause", "k")
+    assert first.status_code == 202 and first.json()["state"] == "paused"
+    assert act(c, env.rid, "resume", "k").status_code == 409  # still claimed
+
+
+def test_contract_declares_the_retryable_503_on_every_evaluation_operation():
+    spec = yaml.safe_load(CONTRACT.read_text())
+    ops = [
+        (path, m)
+        for path, item in spec["paths"].items()
+        if path.startswith("/api/evaluations")
+        for m in item
+        if m != "parameters"
+    ]
+    assert len(ops) == 7
+    for path, m in ops:
+        r = spec["paths"][path][m]["responses"]["503"]
+        r = spec["components"]["responses"]["StoreBusy"] if "$ref" in r else r
+        assert "Retry-After" in r["headers"], (path, m)

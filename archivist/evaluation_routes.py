@@ -10,9 +10,10 @@ too many or empty ids, unknown field) or non-integer parameter, 403 any non-owne
 400), 404 absent, deleted or another owner's run, 409 state conflict or
 Idempotency-Key reuse, 412 stale If-Match, 422 invalid input (blank Idempotency-Key,
 empty or unknown question ids, incompatible models, bad cursor), 503 index or
-queue not ready. 409, 412 and 422 use the `validation` error code, as for
-/api/settings. Messages are fixed text: no question, answer, note or model text is
-echoed.
+queue not ready, and 503 `busy` with `Retry-After` when the store exhausted its
+commit attempts (nothing committed; retry the same request and key). 409, 412 and
+422 use the `validation` error code, as for /api/settings. Messages are fixed text:
+no question, answer, note or model text is echoed.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ from archivist import preferences as prefs_mod
 from archivist import scoring
 from archivist.api import BODY_METHODS, ApiError, has_json_content_type, require_owner
 from archivist.cloudtasks import CloudTasksQueue
-from archivist.docstore import DocStore, FirestoreDocStore
+from archivist.docstore import CommitExhausted, DocStore, FirestoreDocStore
 from archivist.engine import Engine
 from archivist.evaluation import EvaluationQuestion, QuestionBank
 from archivist.judging import latest_automated
@@ -65,6 +66,7 @@ RunState = Literal[
 ItemStatus = Literal["pending", "complete", "failed", "unprocessed"]
 ModelId = Annotated[str, StringConstraints(min_length=1, max_length=200)]
 MAX_NOTE = 10_000
+STORE_BUSY_RETRY_S = 5  # Retry-After for a store commit that was exhausted
 MAX_QUESTIONS = 70
 MAX_IF_MATCH_DIGITS = 18  # a review version is a small counter; bounds int()
 
@@ -465,6 +467,15 @@ def install(
             raise ApiError(
                 409, "validation", f"Another evaluation is active ({e})."
             ) from None
+        except CommitExhausted:
+            # nothing was committed: the same request (and key) can be retried
+            log.warning("evaluation_store_busy")
+            raise ApiError(
+                503,
+                "busy",
+                "Evaluations are busy; retry shortly.",
+                {"Retry-After": str(STORE_BUSY_RETRY_S)},
+            ) from None
         except IndexUnavailable:
             raise ApiError(503, "not_ready", "The book index is not ready.") from None
         except StateConflict as e:
@@ -584,11 +595,12 @@ def install(
                 if body.action == "retry":
                     return eng.retry(run_id, body.item_ids)
                 return getattr(eng, body.action)(run_id)
-            except RunError:
-                # refused before anything was committed (conflict, invalid input,
-                # not found): the key can be retried. Any other failure may have
-                # committed the action, so the claim is kept: a replay returns the
-                # current run and the owner retries with a new key.
+            except (RunError, CommitExhausted):
+                # refused or exhausted before anything was committed (conflict,
+                # invalid input, not found, store contention): the key can be
+                # retried. Any other failure may have committed the action, so the
+                # claim is kept: a replay returns the current run and the owner
+                # retries with a new key.
                 svc.release_action(owner, run_id, key)
                 raise
 

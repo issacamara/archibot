@@ -28,7 +28,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol
 
-from archivist.docstore import Tx
+from archivist.docstore import CommitExhausted, Tx
 from archivist.quota import QuotaExhausted, Scope, UsageCounters
 from archivist.routed import ProviderQuota
 from archivist.runs import (
@@ -641,12 +641,14 @@ class Engine:
             return run
 
         committed = self._store.transact(tx_fn)
-        # The action is committed: nothing below may raise a RunError, or the caller
-        # would take the action for refused and release its Idempotency-Key.
+        # The action is committed: nothing below may raise a RunError or
+        # CommitExhausted, or the caller would take the action for refused and
+        # release its Idempotency-Key.
         self.dispatch(run_id)
         try:
             return self._svc.get(self._owner, run_id)
-        except RunError:  # e.g. deleted concurrently: report the committed state
+        except (RunError, CommitExhausted):  # deleted concurrently, or the store is
+            # busy: report the committed state
             return self._svc._view(committed, self._store.find(ITEMS, "run_id", run_id))
 
     def pause(self, run_id: str) -> dict:

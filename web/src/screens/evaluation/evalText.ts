@@ -39,7 +39,7 @@ export const STAGE_LABEL: Record<ItemSummary["stage"], string> = {
 };
 
 /** One plain phrase for an item's execution state, separate from any verdict. */
-export function itemStatus(i: ItemSummary): string {
+export function itemStatus(i: Pick<ItemSummary, "status" | "error_kind" | "stage">): string {
   if (i.status === "complete") return "Complete";
   if (i.status === "unprocessed") return "Not processed (run cancelled)";
   if (i.status === "failed") return "Failed";
@@ -48,8 +48,12 @@ export function itemStatus(i: ItemSummary): string {
 }
 
 /** An item the owner can retry: failed, or parked on an execution error. */
-export const retryable = (i: ItemSummary) =>
+export const retryable = (i: Pick<ItemSummary, "status" | "error_kind">) =>
   i.status === "failed" || (i.status === "pending" && i.error_kind !== null);
+
+/** An item with something to review: an answer is saved, or it stopped with a reason. */
+export const reviewable = (i: ItemSummary) =>
+  i.status === "complete" || i.status === "failed" || i.stage !== "answer" || i.error_kind !== null;
 
 /** "2026-12-22 00:00:05 UTC" */
 export function utcText(iso: string): string {
@@ -99,4 +103,62 @@ export function problemFrom(e: unknown, what: string): Problem {
     default:
       return { title: `${what} failed.`, detail: "Try again." };
   }
+}
+
+/** The pass line the judge's score is compared with, before any rounding (scoring-v2). */
+export const PASS_LINE = 80;
+
+/**
+ * Round half up to one decimal for display only, like the server's display_round. The pass
+ * threshold is applied to the unrounded score, so 79.9999999 shows as 80.0 and still fails.
+ */
+export function round1(v: number): number {
+  const s = String(v);
+  return s.includes("e") ? Math.round(v * 10) / 10 : Number(`${Math.round(Number(`${s}e1`))}e-1`);
+}
+
+/**
+ * "80.0", or "Not available". Where rounding lifts a failing score onto the pass line, the exact
+ * value is added so the number never looks like a pass next to a fail.
+ */
+export function scoreText(score: number | null, display?: number | null): string {
+  if (score === null) return "Not available";
+  const shown = display ?? round1(score);
+  const text = shown.toFixed(1);
+  return score < PASS_LINE && shown >= PASS_LINE ? `${text} (exact ${score})` : text;
+}
+
+/** "85.7%" for a 0-1 rate; unavailable rates say so instead of showing zero. */
+export const rateText = (r: number | null) =>
+  r === null ? "Not available" : `${round1(r * 100).toFixed(1)}%`;
+
+export const OUTCOME_LABEL: Record<string, string> = {
+  pass: "Pass",
+  fail: "Fail",
+  needs_review: "Needs review",
+  incomplete: "Incomplete",
+};
+export const outcomeText = (o: string | null | undefined) =>
+  o ? (OUTCOME_LABEL[o] ?? o) : "Not graded yet";
+
+/** "answered_full" -> "Answered full" (contract values are shown as plain words). */
+export const humanize = (s: string) => {
+  const t = s.replace(/_/g, " ");
+  return t[0].toUpperCase() + t.slice(1);
+};
+
+/**
+ * Why an automated fail failed, for the list rows, which carry no reasons. A critical flag is
+ * a failure at any score; a score under the line is "below 80" even when it displays as 80.0.
+ */
+export function failReason(i: {
+  automated: ItemSummary["automated"];
+  score: number | null;
+  critical_flags: string[];
+}): string {
+  if (i.automated !== "fail") return "";
+  if (i.critical_flags.length) return `Critical failure: ${i.critical_flags.join("; ")}.`;
+  if (i.score !== null && i.score < PASS_LINE)
+    return `Failed: the score is below ${PASS_LINE} before rounding.`;
+  return "Failed: a required criterion or the evidence check was not met. Open the review for the reasons.";
 }

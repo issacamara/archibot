@@ -98,9 +98,11 @@ def _category(prompt):
 
 
 class Env:
-    def __init__(self, ids=("Q01", "Q02", "Q03"), limit=150, cfg=None, answer=None):
+    def __init__(
+        self, ids=("Q01", "Q02", "Q03"), limit=150, cfg=None, answer=None, docs=None
+    ):
         self.t = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
-        self.docs = FakeDocStore()
+        self.docs = docs if docs is not None else FakeDocStore()
         self.objects = FakeStore(make_index(V1, ["alpha passage", "beta passage"]))
         n = iter(range(10_000))
         self.svc = runs.RunService(

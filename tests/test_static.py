@@ -38,6 +38,7 @@ def make_client(dist, **kw):
         "/evaluations",
         "/evaluations/new",
         "/evaluations/run-abc123",
+        "/evaluations/run-abc123/items/Q01",
     ],
 )
 def test_client_routes_return_index_html_without_identity(dist, path):
@@ -49,7 +50,14 @@ def test_client_routes_return_index_html_without_identity(dist, path):
 
 def test_head_allowed_on_client_routes(dist):
     c = make_client(dist)
-    for path in ("/", "/saved", "/settings", "/evaluations", "/evaluations/abc"):
+    for path in (
+        "/",
+        "/saved",
+        "/settings",
+        "/evaluations",
+        "/evaluations/abc",
+        "/evaluations/abc/items/Q01",
+    ):
         r = c.head(path)
         assert r.status_code == 200
         assert r.headers["content-type"].startswith("text/html")

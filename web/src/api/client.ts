@@ -19,6 +19,14 @@ export type RunDetail = Schemas["RunDetail"];
 export type ItemSummary = Schemas["ItemSummary"];
 export type EvaluationStart = Schemas["EvaluationStart"];
 export type EvaluationAction = Schemas["EvaluationAction"];
+export type EvaluationItem = Schemas["EvaluationItem"];
+export type Attempt = Schemas["Attempt"];
+export type ItemScore = Schemas["ItemScore"];
+export type DimensionResult = Schemas["DimensionResult"];
+export type Review = Schemas["Review"];
+export type ReviewUpdate = Schemas["ReviewUpdate"];
+export type Report = Schemas["Report"];
+export type Tally = Schemas["Tally"];
 
 /** Non-2xx response; `code` is the contract Error.error value when the body had one. */
 export class ApiError extends Error {
@@ -86,3 +94,16 @@ export const runAction = (id: string, req: EvaluationAction, key: string) =>
   });
 export const deleteRun = (id: string) =>
   send<void>("DELETE", `/api/evaluations/${encodeURIComponent(id)}`);
+export const getItem = (runId: string, itemId: string) =>
+  send<EvaluationItem>(
+    "GET",
+    `/api/evaluations/${encodeURIComponent(runId)}/items/${encodeURIComponent(itemId)}`,
+  );
+/** The review version is the ETag, so If-Match is built from it as a quoted integer. */
+export const saveReview = (runId: string, itemId: string, req: ReviewUpdate, version: number) =>
+  send<Review>(
+    "PATCH",
+    `/api/evaluations/${encodeURIComponent(runId)}/items/${encodeURIComponent(itemId)}/review`,
+    req,
+    { "If-Match": `"${version}"` },
+  );

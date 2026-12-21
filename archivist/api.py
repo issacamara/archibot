@@ -69,6 +69,7 @@ CLIENT_ROUTES = (
     "/evaluations",
     "/evaluations/new",
     "/evaluations/{run_id}",
+    "/evaluations/{run_id}/items/{item_id}",
 )
 
 

@@ -770,3 +770,82 @@ fieldset.qs {
   font-weight: 700;
   color: var(--muted);
 }
+
+/* Evaluation review and report */
+ul.plain,
+ol.plain {
+  margin: 0.25rem 0 0.5rem;
+  padding-left: 1.2rem;
+}
+ul.plain li,
+ol.plain li {
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
+}
+ul.groups {
+  list-style: none;
+  padding: 0;
+}
+ul.groups > li {
+  border-top: 1px solid var(--line);
+  padding: 0.5rem 0;
+}
+.groups h4,
+.refs h3 {
+  margin: 0.2rem 0;
+  font: 700 1rem/1.3 var(--sans);
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.5rem 1rem;
+  margin: 0.4rem 0;
+}
+.stats div {
+  min-width: 0;
+}
+.stats dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.stats dd {
+  margin: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.qtext,
+.answer-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0.4rem 0;
+}
+.answer-text {
+  font: 1.1rem/1.6 var(--serif);
+}
+.refs {
+  background: var(--surface2);
+  border-radius: var(--r-sm);
+  padding: 0.6rem 1rem;
+  margin: 0.8rem 0;
+  overflow-wrap: anywhere;
+}
+fieldset.verdict {
+  border: 0;
+  padding: 0;
+  margin: 0.8rem 0;
+  min-width: 0;
+}
+fieldset.verdict legend {
+  font-weight: 700;
+  padding: 0;
+}
+.save-state {
+  font-weight: 700;
+  margin: 0.4rem 0;
+}
+.item-head,
+.hint,
+.card p,
+.card li {
+  overflow-wrap: anywhere;
+}

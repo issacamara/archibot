@@ -70,6 +70,7 @@ def live(monkeypatch, catalog_listing):
     transport = FakeTransport({EMBED: [[unit(0)]], PRIMARY: [json.dumps(CITED)]})
     preferences = FakePreferenceStore()
     queue = FakeQueue()  # runs stay queued: no worker, so no provider calls
+    docs = FakeDocStore()
     app = create_app(
         Settings(frozenset({OWNER})),
         store=make_store([unit(0)]),
@@ -78,7 +79,7 @@ def live(monkeypatch, catalog_listing):
         model_client=ModelClient(transport, PRIMARY, FALLBACK, EMBED, now=clock),
         catalog=Catalog(FakeCatalogStore(), Listing(catalog_listing), clock),
         preference_store=preferences,
-        doc_store=FakeDocStore(),
+        doc_store=docs,
         task_queue=queue,
         current_index=lambda: V1,
     )
@@ -103,6 +104,7 @@ def live(monkeypatch, catalog_listing):
                 usage=app.state.usage,
                 preferences=preferences,
                 queue=queue,
+                docs=docs,
             )
         finally:
             server.should_exit = True

@@ -13,6 +13,7 @@ const NAV_TITLES = {
 /** Page title for the document; run and setup pages sit under Evaluations in the nav. */
 export function titleOf(path: Path): string {
   if (path === "/evaluations/new") return "New evaluation run";
+  if (path.includes("/items/")) return "Evaluation review";
   if (path.startsWith("/evaluations/")) return "Evaluation run";
   return NAV_TITLES[path as keyof typeof NAV_TITLES];
 }

@@ -7,19 +7,26 @@ import {
   type ItemSummary,
   type RunDetail,
 } from "../../api/client";
+import { itemPath } from "../../layout/router";
 import {
   STATE_LABEL,
   countText,
   errorText,
+  failReason,
+  humanize,
   isTerminal,
   itemStatus,
   localText,
+  outcomeText,
   problemFrom,
   retryable,
+  reviewable,
+  scoreText,
   utcText,
   type Problem,
 } from "./evalText";
 import { ConfirmDialog, NavLink, Notice, ProblemNotice } from "./parts";
+import { ReportView } from "./ReportView";
 
 /** Live progress is polled; a stalled connection keeps the last view and keeps trying. */
 export const POLL_MS = 3000;
@@ -267,6 +274,8 @@ export function EvaluationProgress({ runId }: { runId: string }) {
         </div>
       </section>
 
+      <ReportView report={detail.report} run={run} items={items} />
+
       <section className="card" aria-labelledby="run-items">
         <h2 id="run-items" style={{ marginTop: 0 }}>
           Questions
@@ -275,6 +284,7 @@ export function EvaluationProgress({ runId }: { runId: string }) {
           {items.map((i) => (
             <ItemRow
               key={i.question_id}
+              runId={run.id}
               item={i}
               onRetry={canRetry && retryable(i) ? () => void act("retry", [i.question_id]) : null}
               busy={busyOn}
@@ -308,15 +318,18 @@ export function EvaluationProgress({ runId }: { runId: string }) {
 }
 
 function ItemRow({
+  runId,
   item,
   onRetry,
   busy,
 }: {
+  runId: string;
   item: ItemSummary;
   onRetry: (() => void) | null;
   busy: boolean;
 }) {
   const reason = errorText(item.error_kind);
+  const why = failReason(item);
   return (
     <li className="item">
       <div className="item-head">
@@ -326,7 +339,7 @@ function ItemRow({
       {reason && <p className="hint">{reason}</p>}
       {item.status === "complete" && (
         <p className="hint">
-          {item.response_type ? `Response: ${item.response_type}. ` : ""}
+          {item.response_type ? `Response: ${humanize(item.response_type)}. ` : ""}
           {item.actual_model ? `Answered by ${item.actual_model}. ` : ""}
           {item.final_verdict
             ? `Verdict: ${item.final_verdict}.`
@@ -335,17 +348,32 @@ function ItemRow({
               : ""}
         </p>
       )}
-      {onRetry && (
-        <button
-          type="button"
-          className="small"
-          aria-label={`Retry ${item.question_id}`}
-          aria-disabled={busy}
-          onClick={() => !busy && onRetry()}
-        >
-          Retry
-        </button>
+      {item.automated && (
+        <p className="hint">
+          Automated outcome: {outcomeText(item.automated)}.
+          {item.score !== null ? ` Score ${scoreText(item.score)}.` : ""}
+          {why ? ` ${why}` : ""}
+          {item.owner_verdict ? ` Your verdict: ${outcomeText(item.owner_verdict)}.` : ""}
+        </p>
       )}
+      <div className="row">
+        {reviewable(item) && (
+          <NavLink to={itemPath(runId, item.question_id)} label={`Review ${item.question_id}`}>
+            Review
+          </NavLink>
+        )}
+        {onRetry && (
+          <button
+            type="button"
+            className="small"
+            aria-label={`Retry ${item.question_id}`}
+            aria-disabled={busy}
+            onClick={() => !busy && onRetry()}
+          >
+            Retry
+          </button>
+        )}
+      </div>
     </li>
   );
 }

@@ -26,4 +26,9 @@ loop Each unfinished stage
   end
  end
 end
+loop Recurring reconciliation
+ Tasks -> Worker : OIDC reconcile
+ Worker -> Tasks : Schedule successor first
+ Worker -> Firestore : Recover expired leases, flag uncertain attempts, send unsent intents, write heartbeat
+end
 @enduml

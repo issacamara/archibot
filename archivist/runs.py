@@ -42,6 +42,26 @@ ACTIVE = frozenset({"queued", "running", "paused", "waiting_for_quota_reset"})
 TERMINAL = frozenset({"completed", "completed_with_errors", "cancelled"})
 STATES = ACTIVE | TERMINAL
 Stage = Literal["answer", "judge", "complete"]
+# Lifecycle (contracts.md): only these moves are legal. Completed and cancelled runs
+# never restart; completed_with_errors reacquires the slot only for an explicit retry.
+TRANSITIONS: dict[str, frozenset[str]] = {
+    "queued": frozenset(
+        {"running", "paused", "waiting_for_quota_reset", "cancelled"} | TERMINAL
+    ),
+    "running": frozenset(
+        {"queued", "paused", "waiting_for_quota_reset", "cancelled"} | TERMINAL
+    ),
+    "paused": frozenset({"queued", "running", "cancelled"}),
+    "waiting_for_quota_reset": frozenset({"running", "paused", "cancelled"}),
+    "completed": frozenset(),
+    "completed_with_errors": frozenset({"queued"}),
+    "cancelled": frozenset(),
+}
+# Worker bookkeeping that is never part of the public Run.
+INTERNAL = frozenset(
+    {"owner", "tombstoned", "intent", "dispatched", "dispatch_revision", "lease"}
+    | {"quota_waits", "dispatched_at", "dispatch_failed"}
+)
 
 
 class RunError(Exception):
@@ -224,6 +244,19 @@ class RunService:
                 "resume_at": None,
                 "error_code": None,
                 "tombstoned": False,
+                # worker bookkeeping (archivist.engine): the next stage to dispatch,
+                # recorded in this same transaction, and the in-flight lease
+                "intent": {
+                    "revision": 1,
+                    "question_id": selected[0].id,
+                    "stage": "answer",
+                    "not_before": None,
+                },
+                "dispatch_revision": 1,
+                "dispatched": 0,
+                "dispatched_at": None,
+                "lease": None,
+                "quota_waits": 0,
             },
         )
         for q in selected:
@@ -256,7 +289,7 @@ class RunService:
 
     def _view(self, doc: dict, items: list[dict]) -> dict:
         done = sum(1 for i in items if i["stage"] == "complete")
-        public = {k: v for k, v in doc.items() if k not in ("owner", "tombstoned")}
+        public = {k: v for k, v in doc.items() if k not in INTERNAL}
         return {
             **public,
             "completed": done,
@@ -318,13 +351,16 @@ class RunService:
         attempt: dict | Attempt,
         expected_revision: int,
         next_stage: Stage,
+        within: Callable[[Tx, dict, dict], None] | None = None,
     ) -> dict:
         """Persist an attempt and advance the item's stage in one transaction.
 
         `expected_revision` fences stale writers (`StaleWrite`). The write is accepted
         in any non-deleted state so the outstanding result of a cancelled run is kept,
         but never after deletion. Answer evidence must carry the run's pinned index
-        version, and citations must come from the retrieved passages."""
+        version, and citations must come from the retrieved passages. `within(tx, run,
+        item)` runs in the same transaction after the item is updated: the worker uses
+        it to fence the lease and record the next intent with the checkpoint."""
         try:
             att = (
                 attempt
@@ -353,6 +389,8 @@ class RunService:
             item["attempts"] = [*item["attempts"], att.model_dump(mode="json")]
             item["stage"] = next_stage
             item["revision"] += 1
+            if within:
+                within(tx, run, item)
             tx.set(ITEMS, _item_id(run_id, question_id), item)
             return item
 
@@ -370,21 +408,23 @@ class RunService:
         error_code: str | None = None,
     ) -> dict:
         """Move a run and keep the active slot in step: states that hold the slot keep
-        it, terminal states release it. Lifecycle rules belong to the worker (#96)."""
+        it, terminal states release it once no request is in flight. Only the moves in
+        `TRANSITIONS` are legal (`StateConflict` otherwise)."""
         if state not in STATES:
             raise InvalidInput("unknown state")
         owner_id = owner_key(owner)
 
         def tx_fn(tx):
             run = self._run_doc(tx, owner_id, run_id)
-            if run["state"] == "cancelled" and state != "cancelled":
-                raise StateConflict("cancelled runs cannot restart")
+            if state != run["state"] and state not in TRANSITIONS[run["state"]]:
+                raise StateConflict(f"a {run['state']} run cannot become {state}")
             slot = tx.get(SLOTS, owner_id) or {}
             if state in ACTIVE:
                 if slot.get("run_id") not in (None, run_id):
                     raise ActiveRunExists(slot["run_id"])
                 tx.set(SLOTS, owner_id, {"run_id": run_id})
-            elif slot.get("run_id") == run_id:
+            elif slot.get("run_id") == run_id and not run.get("lease"):
+                # an outstanding request keeps the in-flight lock (contracts.md)
                 tx.set(SLOTS, owner_id, {"run_id": None})
             run.update(
                 state=state,

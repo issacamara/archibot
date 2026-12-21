@@ -172,10 +172,11 @@ def test_keys_are_per_owner(env):
 
 def test_one_active_run_until_terminal(env):
     a = env.start()
-    for state in ("running", "paused", "waiting_for_quota_reset"):
+    for state in ("running", "waiting_for_quota_reset", "paused"):
         env.svc.set_state(OWNER, a["id"], state)
         with pytest.raises(runs.ActiveRunExists):
             env.start(key="k2")
+    env.svc.set_state(OWNER, a["id"], "running")
     env.svc.set_state(OWNER, a["id"], "completed")
     b = env.start(key="k2")
     assert b["id"] != a["id"]
@@ -187,7 +188,7 @@ def test_one_active_run_until_terminal(env):
 def test_completed_with_errors_can_reacquire_the_slot(env):
     a = env.start()
     env.svc.set_state(OWNER, a["id"], "completed_with_errors")
-    env.svc.set_state(OWNER, a["id"], "running")
+    env.svc.set_state(OWNER, a["id"], "queued")
     with pytest.raises(runs.ActiveRunExists):
         env.start(key="k2")
 
@@ -322,7 +323,7 @@ def test_cancelled_run_still_accepts_the_outstanding_result(env):
 
 def test_delete_requires_a_terminal_run(env):
     run = env.start()
-    for state in ("queued", "running", "paused", "waiting_for_quota_reset"):
+    for state in ("queued", "running", "waiting_for_quota_reset", "paused"):
         env.svc.set_state(OWNER, run["id"], state)
         with pytest.raises(runs.StateConflict):
             env.svc.delete(OWNER, run["id"])

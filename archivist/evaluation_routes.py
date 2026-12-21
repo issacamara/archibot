@@ -6,12 +6,13 @@ evaluation/contracts.md and docs/architecture/contracts/openapi.yaml.
 
 Status codes: 400 malformed body, field-level body error (bad verdict, over-long note,
 too many or empty ids, unknown field) or non-integer parameter, 403 any non-owner
-(checked before the body is read, so a non-owner never gets a 400), 404 absent,
-deleted or another owner's run, 409 state conflict or Idempotency-Key reuse, 412 stale
-If-Match, 422 invalid input (blank Idempotency-Key, empty or unknown question ids,
-incompatible models, bad cursor), 503 index or queue not ready. 409, 412 and 422 use
-the `validation` error code, as for /api/settings. Messages are fixed text: no
-question, answer, note or model text is echoed.
+(checked before the Content-Type rule and the body, so a non-owner never gets a
+400), 404 absent, deleted or another owner's run, 409 state conflict or
+Idempotency-Key reuse, 412 stale If-Match, 422 invalid input (blank Idempotency-Key,
+empty or unknown question ids, incompatible models, bad cursor), 503 index or
+queue not ready. 409, 412 and 422 use the `validation` error code, as for
+/api/settings. Messages are fixed text: no question, answer, note or model text is
+echoed.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from archivist import preferences as prefs_mod
 from archivist import scoring
-from archivist.api import ApiError, require_owner
+from archivist.api import BODY_METHODS, ApiError, has_json_content_type, require_owner
 from archivist.cloudtasks import CloudTasksQueue
 from archivist.docstore import DocStore, FirestoreDocStore
 from archivist.engine import Engine
@@ -77,6 +78,11 @@ class OwnerFirstRoute(APIRoute):
 
         async def owner_first(request: Request):
             require_owner(request)
+            # the global guard defers this rule to here: owner check first
+            if request.method in BODY_METHODS and not has_json_content_type(request):
+                raise ApiError(
+                    400, "validation", "Content-Type must be application/json."
+                )
             return await handler(request)
 
         return owner_first
@@ -578,8 +584,12 @@ def install(
                 if body.action == "retry":
                     return eng.retry(run_id, body.item_ids)
                 return getattr(eng, body.action)(run_id)
-            except BaseException:
-                svc.release_action(owner, run_id, key)  # a failed action can be retried
+            except RunError:
+                # refused before anything was committed (conflict, invalid input,
+                # not found): the key can be retried. Any other failure may have
+                # committed the action, so the claim is kept: a replay returns the
+                # current run and the owner retries with a new key.
+                svc.release_action(owner, run_id, key)
                 raise
 
         return run_out(guard(act))

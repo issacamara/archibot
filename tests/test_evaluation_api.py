@@ -937,3 +937,70 @@ def test_cancel_of_a_cancelled_run_is_a_no_op_and_retry_is_refused():
     again = act(c, env.rid, "cancel", "c2")
     assert again.status_code == 202 and again.json()["state"] == "cancelled"
     assert act(c, env.rid, "retry", "t1").status_code == 409
+
+
+BODY_ROUTES = [r for r in ROUTES if r[0] in ("post", "patch")]
+BODIES = {
+    "malformed json": {"content": "{not json", "ct": "application/json"},
+    "empty json body": {"content": "", "ct": "application/json"},
+    "wrong content type": {"content": "{}", "ct": "text/plain"},
+    "no body": {"content": None, "ct": None},
+}
+
+
+def _send(c, method, path, who, case):
+    headers = {"If-Match": '"0"'}
+    if who:
+        headers.update(hdr(who))
+    if case["ct"]:
+        headers["Content-Type"] = case["ct"]
+    kw = {"content": case["content"]} if case["content"] is not None else {}
+    c.headers.clear()
+    return getattr(c, method)(path, headers=headers, **kw)
+
+
+@pytest.mark.parametrize("case", BODIES)
+@pytest.mark.parametrize("method,path", BODY_ROUTES)
+@pytest.mark.parametrize("who", [SA, None], ids=["service-account", "no-identity"])
+def test_non_owner_gets_403_for_every_body_shape(method, path, who, case):
+    env, _ = started()
+    c = make_api(env, allowed={OWNER, SA})
+    r = _send(c, method, path, who, BODIES[case])
+    assert r.status_code == 403 and r.json()["error"] == "forbidden"
+
+
+@pytest.mark.parametrize("case", BODIES)
+@pytest.mark.parametrize("method,path", BODY_ROUTES)
+def test_owner_still_gets_400_for_every_body_shape(method, path, case):
+    env, c = started()
+    r = _send(c, method, path, OWNER, BODIES[case])
+    expected = 400
+    assert r.status_code == expected
+
+
+def test_content_type_guard_still_applies_to_other_routes():
+    c = make_api(allowed={OWNER, SA})
+    r = c.put(
+        "/api/settings",
+        headers=hdr(OWNER) | {"Content-Type": "text/plain"},
+        content="x",
+    )
+    assert r.status_code == 400
+
+
+def test_an_action_failing_after_the_engine_may_have_committed_keeps_its_key():
+    env, c = started(ids=("Q01",))
+    eng = c.app.state.evaluations.engine(OWNER)
+    real = eng.pause
+
+    def commit_then_crash(run_id):
+        real(run_id)  # the action is committed
+        raise OSError("lost the response")
+
+    eng.pause = commit_then_crash
+    assert act(c, env.rid, "pause", "k").status_code == 500
+    eng.pause = real
+    # the key is still claimed (the pause may have been applied): another action
+    # with it is a conflict, and the same action is a no-op replay
+    assert act(c, env.rid, "resume", "k").status_code == 409
+    assert act(c, env.rid, "pause", "k").status_code == 202

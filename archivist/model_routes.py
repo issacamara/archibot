@@ -5,6 +5,7 @@ import threading
 from types import SimpleNamespace
 
 from fastapi import FastAPI, Request, Response
+from pydantic import ValidationError
 
 from archivist.api import ApiError, require_owner
 from archivist.catalog import (
@@ -19,6 +20,7 @@ from archivist.preferences import (
     Preferences,
     PreferencesUpdate,
     defaults,
+    stored_version,
     validate,
 )
 
@@ -70,7 +72,14 @@ def install(
             raise ApiError(500, "internal", "Settings are unavailable.")
         if doc is None:
             return defaults([q.id for q in bank.items])
-        return Preferences.model_validate(doc)
+        try:
+            return Preferences.model_validate(doc)
+        except ValidationError:
+            # A malformed document must not make Settings, Ask and runs unusable: serve
+            # the defaults at the stored version, so the owner's next save repairs it.
+            log.warning("preferences_invalid")
+            fixed = defaults([q.id for q in bank.items])
+            return fixed.model_copy(update={"version": stored_version(doc)})
 
     app.state.model_policy = SimpleNamespace(
         snapshot=snapshot, preferences=lambda owner: stored(owner)

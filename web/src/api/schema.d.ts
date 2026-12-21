@@ -356,6 +356,365 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/evaluations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Run history, newest first */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number;
+                    /** @description The previous next_cursor. Any other value is 422. */
+                    cursor?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page of runs; deleted runs and other owners' runs are never listed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RunPage"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                422: components["responses"]["Invalid"];
+            };
+        };
+        put?: never;
+        /**
+         * Start a run; snapshots settings, the selected questions and the current index
+         * @description Owner only. Returns 202 with the queued run and a Location header. The same Idempotency-Key and body return the same run; the same key with a changed body is 409. Replaying a key after its run was deleted is 404 (the key is spent; no second run is created). Only one run can be active (409). The first stage is dispatched to the worker queue after the run is saved; a failed send is recovered by reconciliation.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description Printable text */
+                    "Idempotency-Key": string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["EvaluationStart"];
+                };
+            };
+            responses: {
+                /** @description Run queued */
+                202: {
+                    headers: {
+                        Location?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Run"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+                /** @description Missing or blank Idempotency-Key, empty, duplicate or unknown question_ids, stale bank_version, or an unavailable, incompatible, paid-without-opt-in or identical answer and judge model (error=validation) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No current index (error=not_ready) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/evaluations/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        /** Run, per-item progress and the single-run report */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    run_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current run, one summary per selected item and the report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RunDetail"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        /**
+         * Delete a terminal run
+         * @description Tombstones the run first (access ends and later writes are refused), releases its index pin and purges its items. Active runs are 409, as is a cancelled run whose outstanding response has not settled.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    run_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                409: components["responses"]["Conflict"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/evaluations/{run_id}/items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        /** One item with its question snapshot, attempts, evidence references, machine assessment and review */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    run_id: string;
+                    item_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The item; the ETag is the review version */
+                200: {
+                    headers: {
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["EvaluationItem"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/evaluations/{run_id}/items/{item_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Save the owner's verdict and note (optimistic)
+         * @description Requires If-Match with the review ETag. The original attempts and machine assessment are kept; the owner's explicit verdict wins in final_verdict and null clears it. Reviewing is allowed in any state of a run that is not deleted.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header: {
+                    "If-Match": string;
+                };
+                path: {
+                    run_id: string;
+                    item_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ReviewUpdate"];
+                };
+            };
+            responses: {
+                /** @description Saved with the next review version */
+                200: {
+                    headers: {
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Review"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                /** @description Stale If-Match (error=validation). Reload the item; keep local edits and offer reapply. */
+                412: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Missing or malformed If-Match, or neither verdict nor note given (error=validation) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/evaluations/{run_id}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause, resume, cancel or retry a run
+         * @description Returns 202 and the run. Pause holds the next stage until an explicit resume; cancel keeps completed and in-flight results and marks unfinished stages unprocessed; retry re-queues only failed stages (judge-only when the answer is saved). A repeated Idempotency-Key with the same action returns the current run without applying it again; the same key with another action is 409.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "Idempotency-Key": string;
+                };
+                path: {
+                    run_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["EvaluationAction"];
+                };
+            };
+            responses: {
+                /** @description Action accepted */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Run"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                404: components["responses"]["NotFound"];
+                /** @description The run's state does not allow the action, no failed stage matches a retry, another run holds the active slot, or the key was used for another action (error=validation) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Missing or blank Idempotency-Key, or an unknown or duplicate item in a retry (error=validation) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/entries": {
         parameters: {
             query?: never;
@@ -642,6 +1001,245 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        EvaluationStart: {
+            /** @description Must be the current bank_version of GET /api/evaluation/questions. */
+            bank_version: string;
+            /** @description One to 70 distinct bank IDs, in the order to run. An empty, duplicate or unknown selection is 422. */
+            question_ids: string[];
+            answer_model: string;
+            /** @description Must differ from the answer model */
+            judge_model: string;
+        };
+        /** @description Snapshot of the models and policy the run started with; later settings changes never alter it. */
+        RunConfiguration: {
+            answer_model: string;
+            judge_model: string;
+            favorites: string[];
+            free_fallbacks: string[];
+            paid_opt_in: boolean;
+            settings_version: number;
+        };
+        Run: {
+            id: string;
+            /**
+             * @description Paused and waiting hold the owner's single active slot; completed_with_errors can reacquire it for an explicit retry; cancelled never restarts.
+             * @enum {string}
+             */
+            state: "queued" | "running" | "paused" | "waiting_for_quota_reset" | "completed" | "completed_with_errors" | "cancelled";
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            bank_version: string;
+            /** @description The pinned index every answer in the run uses. */
+            index_version: string;
+            question_ids: string[];
+            configuration: components["schemas"]["RunConfiguration"];
+            /** @description Items whose answer and judging are both saved. */
+            completed: number;
+            /** @description Selected items not complete */
+            pending: number;
+            /**
+             * Format: date-time
+             * @description When a waiting run wakes; null otherwise.
+             */
+            resume_at: string | null;
+            error_code: string | null;
+        };
+        RunPage: {
+            runs: components["schemas"]["Run"][];
+            /** @description Opaque; pass it back unchanged. Null on the last page. */
+            next_cursor: string | null;
+        };
+        /** @description One selected item for list and progress views; no response text. */
+        ItemSummary: {
+            question_id: string;
+            category: string;
+            /** @enum {string} */
+            stage: "answer" | "judge" | "complete";
+            /**
+             * @description Execution state, separate from the verdict. failed carries error_kind and waits for an explicit retry; unprocessed was skipped by a cancellation.
+             * @enum {string}
+             */
+            status: "pending" | "complete" | "failed" | "unprocessed";
+            /** @description answer */
+            response_type: string | null;
+            /** @description The model that produced the saved answer. */
+            actual_model: string | null;
+            /** @enum {string|null} */
+            automated: "pass" | "fail" | "needs_review" | "incomplete" | null;
+            /** @description Unrounded automated score. */
+            score: number | null;
+            /** @enum {string|null} */
+            owner_verdict: "pass" | "fail" | null;
+            /**
+             * @description The owner's verdict when set
+             * @enum {string|null}
+             */
+            final_verdict: "pass" | "fail" | null;
+            error_kind: string | null;
+            critical_flags: string[];
+        };
+        /** @description Rates are null when their denominator is zero. */
+        Tally: {
+            selected: number;
+            passes: number;
+            fails: number;
+            pending: number;
+            /** @description passes / (passes + fails) */
+            pass_rate: number | null;
+            /** @description (passes + fails) / selected */
+            coverage: number | null;
+            /** @description Mean of numerically scored items */
+            average_score: number | null;
+            scored: number;
+        };
+        FallbackEvent: {
+            item_id: string;
+            reason: string;
+            /** @description The model that answered after the fallback. */
+            model: string | null;
+        };
+        CriticalFailure: {
+            item_id: string;
+            flags: string[];
+        };
+        UsageTotals: {
+            /** @description Saved answer and judge attempts */
+            attempts: number;
+            /** @description Summed usage counters by name, as reported by providers. */
+            tokens: {
+                [key: string]: number;
+            };
+            /** @description Sum of the known attempt costs in USD. */
+            cost: number;
+            /** @description Attempts with no known cost */
+            cost_unknown_attempts: number;
+        };
+        /** @description Single-run report per scoring-v2. No cross-run comparison. */
+        Report: {
+            overall: components["schemas"]["Tally"];
+            by_category: {
+                [key: string]: components["schemas"]["Tally"];
+            };
+            /** @description Keyed by the actual answer model; items with no saved answer are under "unknown". */
+            by_model: {
+                [key: string]: components["schemas"]["Tally"];
+            };
+            response_types: {
+                [key: string]: number;
+            };
+            /** @description Judge and owner pass/fail agreement over items where both exist. */
+            agreement_rate: number | null;
+            agreement_compared: number;
+            fallback_events: components["schemas"]["FallbackEvent"][];
+            critical_failures: components["schemas"]["CriticalFailure"][];
+            /** @description Items parked on an execution error, by error kind. Separate from verdicts. */
+            errors: {
+                [key: string]: number;
+            };
+            usage: components["schemas"]["UsageTotals"];
+        };
+        RunDetail: {
+            run: components["schemas"]["Run"];
+            /** @description Every selected item in selection order (up to 70). */
+            items: components["schemas"]["ItemSummary"][];
+            report: components["schemas"]["Report"];
+        };
+        EvaluationAction: {
+            /** @enum {string} */
+            action: "pause" | "resume" | "cancel" | "retry";
+            /** @description retry only; failed or pending-error items. Omit to retry every such item. */
+            item_ids?: string[];
+        };
+        Retrieved: {
+            passage_id: string;
+            score: number;
+        };
+        /** @description One saved answer or judge attempt. Passages are referenced by id, never copied. */
+        Attempt: {
+            /** @enum {string} */
+            stage: "answer" | "judge";
+            response_type?: string | null;
+            /** @description Untrusted model output; render as text. */
+            text?: string | null;
+            citations?: string[];
+            retrieved?: components["schemas"]["Retrieved"][];
+            index_version?: string | null;
+            requested_model: string;
+            actual_model?: string | null;
+            actual_model_version?: string | null;
+            fallback_reasons?: string[];
+            usage?: {
+                [key: string]: number;
+            };
+            cost?: number | null;
+            /** @description Set on a recorded failure */
+            error_kind?: string | null;
+            /** @description Validated judge output plus the automated result. */
+            assessment?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** @description References to the latest usable answer's saved retrieval; passage text is read from the pinned index, never copied. */
+        Evidence: {
+            index_version: string | null;
+            citations: string[];
+            retrieved: {
+                [key: string]: unknown;
+            }[];
+        };
+        DimensionResult: {
+            name: string;
+            original_weight: number;
+            adjusted_weight: number | null;
+            score: number | null;
+            excluded: boolean;
+            justification: string | null;
+            /** @description Why a criterion is not counted. */
+            reason?: string | null;
+        };
+        /** @description The application's automated result for one judged item. */
+        ItemScore: {
+            /** @enum {string} */
+            outcome: "pass" | "fail" | "needs_review" | "incomplete";
+            score: number | null;
+            display_score: number | null;
+            dimensions: components["schemas"]["DimensionResult"][];
+            reasons: string[];
+            critical_flags: string[];
+        };
+        /** @description The owner's review with the machine result it overrides. The ETag is version. */
+        Review: {
+            /** @enum {string|null} */
+            verdict: "pass" | "fail" | null;
+            note: string;
+            version: number;
+            /** @enum {string|null} */
+            automated: "pass" | "fail" | "needs_review" | "incomplete" | null;
+            /** @enum {string|null} */
+            final_verdict: "pass" | "fail" | null;
+        };
+        /** @description Partial. An omitted field is unchanged; verdict null clears the override so the automated outcome applies again. */
+        ReviewUpdate: {
+            /** @enum {string|null} */
+            verdict?: "pass" | "fail" | null;
+            note?: string;
+        };
+        EvaluationItem: {
+            run_id: string;
+            question_id: string;
+            question: components["schemas"]["EvaluationQuestion"];
+            /** @enum {string} */
+            stage: "answer" | "judge" | "complete";
+            /** @enum {string} */
+            status: "pending" | "complete" | "failed" | "unprocessed";
+            error_kind: string | null;
+            attempts: components["schemas"]["Attempt"][];
+            evidence: components["schemas"]["Evidence"] | null;
+            automated: components["schemas"]["ItemScore"] | null;
+            review: components["schemas"]["Review"];
+        };
     };
     responses: {
         /** @description Validation failure */
@@ -671,8 +1269,26 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Entry not found */
+        /** @description Entry, run or item not found, deleted, or another owner's (error=not_found) */
         NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description A state conflict or a reused Idempotency-Key with another request (error=validation) */
+        Conflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Invalid input (error=validation) */
+        Invalid: {
             headers: {
                 [name: string]: unknown;
             };

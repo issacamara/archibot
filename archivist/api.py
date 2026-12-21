@@ -209,15 +209,28 @@ def _guard(request: Request, settings: Settings) -> JSONResponse | None:
         origin = request.headers.get("origin")
         if origin and urlsplit(origin).netloc != request.headers.get("host", ""):
             return _envelope(403, "forbidden", "Cross-origin requests are not allowed.")
+        # /api/evaluations* enforces the same rule in its owner-first route, after
+        # the owner check, so a non-owner gets 403 and never a 400.
         if (
             request.method in BODY_METHODS
-            and request.headers.get("content-type", "").split(";")[0].strip().lower()
-            != "application/json"
+            and not _owner_first_path(request.url.path)
+            and not has_json_content_type(request)
         ):
             return _envelope(
                 400, "validation", "Content-Type must be application/json."
             )
     return None
+
+
+def has_json_content_type(request: Request) -> bool:
+    return (
+        request.headers.get("content-type", "").split(";")[0].strip().lower()
+        == "application/json"
+    )
+
+
+def _owner_first_path(path: str) -> bool:
+    return path == "/api/evaluations" or path.startswith("/api/evaluations/")
 
 
 def _model_client(app: FastAPI) -> ModelClient:

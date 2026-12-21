@@ -15,6 +15,7 @@ from archivist.catalog import (
     Snapshot,
 )
 from archivist.evaluation import QuestionBank
+from archivist.evaluation_routes import MAX_IF_MATCH_DIGITS
 from archivist.preferences import (
     FirestorePreferenceStore,
     Preferences,
@@ -107,11 +108,17 @@ def install(
     ) -> Preferences:
         owner = require_owner(request)
         header = request.headers.get("if-match", "").strip()
-        if not header.startswith('"') or not header.strip('"').isdigit():
+        digits = header.strip('"')
+        if (
+            not header.startswith('"')
+            or not digits.isascii()
+            or not digits.isdigit()
+            or len(digits) > MAX_IF_MATCH_DIGITS
+        ):
             raise ApiError(
                 422, "validation", "If-Match with the settings ETag is required."
             )
-        expected = int(header.strip('"'))
+        expected = int(digits)
         problem = validate(body, snapshot(), bank_ids)
         if problem:
             raise ApiError(422, "validation", f"Invalid settings: {problem}")

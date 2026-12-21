@@ -247,6 +247,25 @@ def test_actual_judge_is_recorded_after_judge_fallback():
     assert env.used()["evaluation"] == 2  # the fallback is counted
 
 
+def test_judge_deadline_stops_a_chain_of_timing_out_fallbacks_cleanly():
+    env = Env(cfg={"free_fallbacks": [FB, FB2]})
+    env.answered()
+    now = [0.0]
+
+    class Slow(Transport):
+        def generate(self, model, prompt, schema, timeout):
+            now[0] += timeout  # every attempt times out after the full timeout
+            raise ModelFailure("timeout")
+
+    t = Slow()
+    res = env.judge(t, deadline_s=150.0, timeout=60.0, clock=lambda: now[0])
+    assert res["status"] == "pending" and res["reason"] == "judge_failed"
+    assert len(t.prompts) == 0 and now[0] == 120.0  # 2 attempts, then the deadline
+    assert env.item()["stage"] == "judge"  # retryable, no corrupt state
+    assert env.used()["evaluation"] == 2  # a third attempt was never reserved
+    assert judging.JUDGE_DEADLINE_S < 540
+
+
 # AC-2: failure cases ------------------------------------------------------------------
 
 MALFORMED = {

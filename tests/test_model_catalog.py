@@ -296,6 +296,19 @@ def test_settings_default_then_versioned_update():
 
 
 @pytest.mark.parametrize(
+    "etag", ['"' + "9" * 5000 + '"', '"' + "9" * 19 + '"', '"\u0661\u0662"', '"\u00b2"']
+)
+def test_settings_rejects_oversized_or_non_ascii_if_match(etag):
+    client, _ = make_client()
+    r = client.put(
+        "/api/settings",
+        json=valid_body(),
+        headers=HEADERS | {"If-Match": etag.encode()},
+    )
+    assert r.status_code == 422 and r.json()["error"] == "validation"
+
+
+@pytest.mark.parametrize(
     "patch",
     [
         {"answer_model": PAID},  # paid without opt-in

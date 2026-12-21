@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import html
 import logging
+import time
 from collections.abc import Callable
 from typing import Annotated, Literal
 
@@ -56,6 +57,7 @@ from archivist.selection import plan as select_plan
 log = logging.getLogger(__name__)
 
 JUDGE_TIMEOUT_S = 60.0
+JUDGE_DEADLINE_S = 300.0  # all attempts of one judgement; inside the 540 s request
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 LongText = Annotated[Text, Field(max_length=2000)]
 
@@ -260,6 +262,8 @@ def judge_item(
     snapshot: Snapshot,
     load_retriever: Callable[[str], Retriever | None],
     timeout: float = JUDGE_TIMEOUT_S,
+    deadline_s: float = JUDGE_DEADLINE_S,
+    clock: Callable[[], float] = time.monotonic,
 ) -> dict:
     """Judge one item whose answer is saved; returns {"status", "reason", "item"}.
 
@@ -322,6 +326,11 @@ def judge_item(
             "no_independent_judge", [f"{m}:{r}" for m, r in sorted(e.skipped.items())]
         )
 
+    start = clock()
+
+    def remaining() -> float:
+        return deadline_s - (clock() - start)
+
     schema = build_schema(
         question["category"], [pid for pid, _, _ in evidence], answer.response_type
     )
@@ -335,6 +344,7 @@ def judge_item(
             scope="evaluation",
             requested=requested,
             timeout=timeout,
+            remaining=remaining,
         )
     except AllModelsFailed as e:
         return pending("judge_failed", [f"{m}:{k}" for m, k in e.failures.items()])

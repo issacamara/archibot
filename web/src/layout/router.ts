@@ -1,15 +1,18 @@
 import { useEffect, useState } from "react";
 
-export type Path = "/" | "/saved";
+export type Path = "/" | "/saved" | "/settings";
 
-const current = (): Path => (window.location.pathname === "/saved" ? "/saved" : "/");
+const current = (): Path => {
+  const p = window.location.pathname;
+  return p === "/saved" || p === "/settings" ? p : "/";
+};
 
 export function navigate(to: Path) {
   if (to !== current()) window.history.pushState(null, "", to);
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
 
-/** Two routes via history.pushState; no router library (SAD). */
+/** Three routes via history.pushState; no router library (SAD). */
 export function usePath(): Path {
   const [path, setPath] = useState(current);
   useEffect(() => {

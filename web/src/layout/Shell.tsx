@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { IconBook, IconBookmark, IconMoon, IconSearch } from "./icons";
+import { IconBook, IconBookmark, IconGear, IconMoon, IconSearch } from "./icons";
 import { navigate, usePath, type Path } from "./router";
 import { ToastProvider } from "./Toasts";
 
-const TITLES: Record<Path, string> = { "/": "Ask", "/saved": "Saved answers" };
+const TITLES: Record<Path, string> = {
+  "/": "Ask",
+  "/saved": "Saved answers",
+  "/settings": "Settings",
+};
 
 const prefersDark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
 
@@ -57,6 +61,7 @@ export function Shell({ screens }: { screens: Record<Path, ReactNode> }) {
           <nav aria-label="Main">
             {link("/", <IconSearch />)}
             {link("/saved", <IconBookmark />)}
+            {link("/settings", <IconGear />)}
           </nav>
           <div className="sp" />
           <button

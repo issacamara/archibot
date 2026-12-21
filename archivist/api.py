@@ -62,7 +62,7 @@ SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
-CLIENT_ROUTES = ("/", "/saved")
+CLIENT_ROUTES = ("/", "/saved", "/settings")
 
 
 # SAD request limits (UX-004, UX-016): trim, then non-blank and within the max.

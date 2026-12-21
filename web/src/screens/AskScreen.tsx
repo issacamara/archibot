@@ -1,10 +1,36 @@
-import { useRef, useState, type KeyboardEvent } from "react";
-import { ask, type AskRequest } from "../api/client";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  ApiError,
+  ask,
+  getSettings,
+  listModels,
+  type AskRequest,
+  type ModelInfo,
+  type Settings,
+} from "../api/client";
 import { IconSearch } from "../layout/icons";
 import { AnswerPanel, EXAMPLES, failureFrom, type Phase } from "./AnswerPanel";
+import { modelLabel, priceText } from "./models";
 
 type Mode = AskRequest["mode"];
 type Form = NonNullable<AskRequest["form"]>;
+
+type Choices = { settings: Settings; models: ModelInfo[] };
+
+/** Owner settings and catalog. Any failure (not the owner, offline) hides the control; Ask works without it. */
+function useChoices(): Choices | null {
+  const [choices, setChoices] = useState<Choices | null>(null);
+  useEffect(() => {
+    let live = true;
+    Promise.all([getSettings(), listModels()])
+      .then(([settings, c]) => live && setChoices({ settings, models: c.models }))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+  return choices;
+}
 
 export function AskScreen() {
   const [mode, setMode] = useState<Mode>("study");
@@ -12,6 +38,9 @@ export function AskScreen() {
   const [question, setQuestion] = useState("");
   const [empty, setEmpty] = useState(false);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const choices = useChoices();
+  // undefined = follow the saved default once it loads; "" = automatic free models.
+  const [picked, setPicked] = useState<string | undefined>(undefined);
   const field = useRef<HTMLTextAreaElement>(null);
   const last = useRef<AskRequest | null>(null);
   const loading = phase.kind === "loading";
@@ -25,9 +54,21 @@ export function AskScreen() {
       const extra = result.status === "clarify" && (req.mode !== "scenario" || !!req.clarification);
       setPhase(extra ? { kind: "failed", reason: "error" } : { kind: "result", result, req });
     } catch (e) {
-      setPhase({ kind: "failed", reason: failureFrom(e) });
+      setPhase({
+        kind: "failed",
+        reason: failureFrom(e),
+        retryAfter: e instanceof ApiError ? e.retryAfter : undefined,
+      });
     }
   }
+
+  const usable = (m: ModelInfo | undefined) =>
+    !!m && m.available && m.roles.includes("answer") && (m.free || !!choices?.settings.paid_opt_in);
+  const byId = new Map((choices?.models ?? []).map((m) => [m.id, m]));
+  const saved = choices?.settings.answer_model;
+  const savedOk = usable(saved ? byId.get(saved) : undefined);
+  const model = !choices ? "" : picked !== undefined ? picked : savedOk ? (saved ?? "") : "";
+  const savedMissing = !!choices && picked === undefined && !!saved && !savedOk;
 
   function submit() {
     if (loading) return;
@@ -37,7 +78,8 @@ export function AskScreen() {
       return;
     }
     setEmpty(false);
-    void run(mode === "study" ? { mode, form, question } : { mode, question });
+    const base: AskRequest = mode === "study" ? { mode, form, question } : { mode, question };
+    void run(model ? { ...base, answer_model: model } : base);
   }
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -87,6 +129,25 @@ export function AskScreen() {
             </select>
           </div>
         )}
+        {choices && (
+          <div style={{ marginBottom: "1rem" }}>
+            <label htmlFor="am">Answer model</label>
+            <select
+              id="am"
+              value={model}
+              aria-describedby={savedMissing ? "am-note" : undefined}
+              onChange={(e) => setPicked(e.target.value)}
+            >
+              <option value="">Automatic (free models)</option>
+              <ModelGroups choices={choices} />
+            </select>
+            {savedMissing && (
+              <p id="am-note" className="hint">
+                Your default model {saved} is unavailable, so the automatic free models are used.
+              </p>
+            )}
+          </div>
+        )}
         <p style={{ margin: "0 0 .4rem" }}>
           <label htmlFor="q">{mode === "study" ? "Your question" : "Your scenario"}</label>
         </p>
@@ -132,6 +193,28 @@ export function AskScreen() {
           });
         }}
       />
+    </>
+  );
+}
+
+function ModelGroups({ choices }: { choices: Choices }) {
+  const { settings, models } = choices;
+  const answer = models.filter((m) => m.available && m.roles.includes("answer"));
+  const favs = answer.filter((m) => settings.favorites.includes(m.id));
+  const rest = answer.filter((m) => !settings.favorites.includes(m.id));
+  const opt = (m: ModelInfo) => {
+    const blocked = !m.free && !settings.paid_opt_in;
+    return (
+      <option key={m.id} value={m.id} disabled={blocked}>
+        {modelLabel(m)} - {priceText(m)}
+        {blocked ? " (needs paid opt-in in Settings)" : ""}
+      </option>
+    );
+  };
+  return (
+    <>
+      {favs.length > 0 && <optgroup label="Favorites">{favs.map(opt)}</optgroup>}
+      <optgroup label="All models">{rest.map(opt)}</optgroup>
     </>
   );
 }

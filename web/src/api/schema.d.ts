@@ -664,7 +664,7 @@ export interface paths {
         put?: never;
         /**
          * Pause, resume, cancel or retry a run
-         * @description Returns 202 and the run. Pause holds the next stage until an explicit resume; cancel keeps completed and in-flight results and marks unfinished stages unprocessed; retry re-queues only failed stages (judge-only when the answer is saved). A repeated Idempotency-Key with the same action returns the current run without applying it again; the same key with another action is 409. A 503 (store busy) committed nothing and released the key: retry with the same key.
+         * @description Returns 202 and the run. Pause holds the next stage until an explicit resume; cancel keeps completed and in-flight results and marks unfinished stages unprocessed; retry re-queues only failed stages (judge-only when the answer is saved). A repeated Idempotency-Key with the same action returns the current run without applying it again; the same key with another action is 409. A 503 (store busy) committed nothing and normally released the key, so a same-key retry applies the action once. After a double fault (the action's commit and the key release both exhausted) the key can stay claimed and the replay returns 202 with the run unchanged: if the run state did not change after a retry, use a fresh Idempotency-Key.
          */
         post: {
             parameters: {
@@ -1304,7 +1304,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The evaluation store exhausted its commit attempts under contention (error=busy). Nothing was committed, so the same request, with the same Idempotency-Key where one is sent, can be retried after Retry-After. */
+        /** @description The evaluation store exhausted its commit attempts under contention (error=busy). Nothing was committed, so the same request, with the same Idempotency-Key where one is sent, can be retried after Retry-After. For an action, after a double fault (commit and key release both exhausted) the key can stay claimed; if the run is unchanged after a retry, use a fresh Idempotency-Key. */
         StoreBusy: {
             headers: {
                 /** @description Seconds until a retry is sensible */

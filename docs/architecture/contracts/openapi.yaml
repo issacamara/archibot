@@ -23,6 +23,33 @@ components:
       name: X-Goog-Authenticated-User-Email
       description: Set by IAP after Google sign-in (ADR-004); clients never send it themselves.
   schemas:
+    EvaluationQuestion:
+      type: object
+      additionalProperties: false
+      required: [id, category, mode, question, rubric, printed_pages]
+      properties:
+        id: {type: string, pattern: '^Q(0[1-9]|[1-6][0-9]|70)$'}
+        category:
+          type: string
+          enum: [study, comparisons, definitions, explanations, scenarios, reliability, adversarial]
+        mode: {type: string, enum: [study, scenario]}
+        question: {type: string, minLength: 1, maxLength: 2000}
+        rubric: {type: string, minLength: 1}
+        printed_pages:
+          type: array
+          items: {type: integer, minimum: 1, maximum: 624}
+        case_type: {type: string, minLength: 1}
+        expected_outcome: {type: string, minLength: 1}
+    QuestionBank:
+      type: object
+      required: [bank_version, items]
+      properties:
+        bank_version: {type: string, pattern: '^[a-f0-9]{64}$'}
+        items:
+          type: array
+          minItems: 70
+          maxItems: 70
+          items: {$ref: '#/components/schemas/EvaluationQuestion'}
     Error:
       type: object
       required: [error, message]
@@ -191,6 +218,17 @@ paths:
               description: Seconds until a retry is sensible (busy only)
               schema: {type: integer, minimum: 1}
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  /api/evaluation/questions:
+    get:
+      summary: Read the owner's recurring evaluation bank
+      responses:
+        '200':
+          description: Versioned questions with reviewed rubrics and printed page references
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QuestionBank'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /api/entries:
     get:
       summary: List saved entries, newest first

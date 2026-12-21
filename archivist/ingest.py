@@ -224,19 +224,31 @@ def embed_with_resume(
     return vectors
 
 
-def prune(store: ix.Store, keep: int = ix.RETAIN_VERSIONS) -> list[str]:
+def prune(store: ix.Store, keep: int = ix.RETAIN_VERSIONS, pins=None) -> list[str]:
     """Delete all but the newest `keep` versions; the current one is always kept.
 
     Only folders named <sha256>-<utc> count; anything else under index/ is ignored.
+    With a pin registry, versions referenced by evaluation runs are kept and the rest
+    are claimed before deletion. If the registry cannot be reached nothing is deleted.
     """
     names = store.list("index/")
     folder = {n: n.split("/")[1] for n in names if n.count("/") >= 2}
     versions = {v for v in folder.values() if VERSION_RE.match(v)}
     newest = sorted(versions, key=lambda v: v.rsplit("-", 1)[1], reverse=True)
     drop = set(newest[keep:]) - {ix.current_version(store)}
+    if pins is not None:
+        try:
+            drop = set(pins.claim(sorted(drop)))
+        except Exception as e:  # fail closed: retaining an index is always safe
+            log.error(
+                "pin_registry_unavailable type=%s; no index pruned", type(e).__name__
+            )
+            return []
     for n, v in folder.items():
         if v in drop:
             store.delete(n)
+    if pins is not None:
+        pins.finish(sorted(drop))
     return sorted(drop)
 
 
@@ -248,6 +260,7 @@ def run(
     pdf_name: str | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     sleep: Callable[[float], None] = time.sleep,
+    pins=None,
 ) -> str:
     """Ingest; returns the new (or already current) version name."""
     sources = [n for n in store.list("source/") if n.lower().endswith(".pdf")]
@@ -308,7 +321,7 @@ def run(
     store.put(f"index/{version}/chunks.jsonl", "\n".join(lines).encode())
     store.put(f"index/{version}/manifest.json", manifest.model_dump_json().encode())
     store.put(ix.CURRENT, version.encode())  # atomic flip, only after a full write
-    dropped = prune(store)
+    dropped = prune(store, pins=pins)
     for n in store.list("work/"):  # this run's and any stale progress; never index/
         store.delete(n)
     log.info(
@@ -341,12 +354,17 @@ def main(argv: list[str] | None = None) -> int:
         if not bucket:
             raise ConfigError("missing env: CORPUS_BUCKET")
         client = from_env()
+        from archivist.docstore import FirestoreDocStore
+        from archivist.index_pins import PinRegistry
+
+        pins = PinRegistry(FirestoreDocStore(os.environ.get("GOOGLE_CLOUD_PROJECT")))
         run(
             ix.GcsStore(bucket),
             client,
             args.edition,
             os.environ["EMBEDDING_MODEL_ID"],
             args.pdf,
+            pins=pins,
         )
     except (IngestError, ConfigError) as e:
         log.error("ingest failed: %s", e)

@@ -1,0 +1,442 @@
+"""Durable evaluation runs: snapshots, owner-scoped history, evidence and deletion.
+
+Firestore layout (see docs/architecture/evaluation/contracts.md):
+
+  evaluation_runs/{run}            Run: state, configuration snapshot, pinned index
+  evaluation_items/{run}:{qid}     Item: question snapshot, stage, attempts, review
+  evaluation_slots/{owner}         {run_id}: the single active-run slot
+  evaluation_idempotency/{hash}    {body_hash, run_id} for POST /evaluations replays
+  evaluation_index_pins/{version}  see archivist.index_pins
+
+Every lookup is scoped to the verified owner (stored as a hash); another owner's or a
+deleted run is `NotFound`. Starting a run snapshots the settings, the selected bank
+items and the current index version in one transaction, so later setting, bank or
+index changes never alter it. Deleting tombstones the run first, so stale writers are
+refused while items are purged and index references released.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from archivist import index_pins
+from archivist.docstore import DocStore, Tx
+from archivist.evaluation import QuestionBank
+from archivist.preferences import Preferences
+
+RUNS, ITEMS, SLOTS, IDEM = (
+    "evaluation_runs",
+    "evaluation_items",
+    "evaluation_slots",
+    "evaluation_idempotency",
+)
+ACTIVE = frozenset({"queued", "running", "paused", "waiting_for_quota_reset"})
+TERMINAL = frozenset({"completed", "completed_with_errors", "cancelled"})
+STATES = ACTIVE | TERMINAL
+Stage = Literal["answer", "judge", "complete"]
+
+
+class RunError(Exception):
+    """Base class; the API layer (#97) maps subclasses to 404/409/422."""
+
+
+class NotFound(RunError):
+    pass
+
+
+class ActiveRunExists(RunError):
+    pass
+
+
+class IdempotencyConflict(RunError):
+    pass
+
+
+class StateConflict(RunError):
+    pass
+
+
+class StaleWrite(RunError):
+    pass
+
+
+class InvalidInput(RunError):
+    pass
+
+
+class Retrieved(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    passage_id: str
+    score: float
+
+
+class Attempt(BaseModel):
+    """One answer or judge attempt. Passages are referenced by id, never copied."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    stage: Literal["answer", "judge"]
+    response_type: str | None = None
+    text: str | None = None
+    citations: list[str] = []
+    retrieved: list[Retrieved] = []
+    index_version: str | None = None
+    requested_model: str
+    actual_model: str | None = None
+    actual_model_version: str | None = None
+    fallback_reasons: list[str] = []
+    usage: dict[str, int | float] = {}
+    cost: float | None = None
+    error_kind: str | None = None
+    assessment: dict | None = None  # validated judge JSON, owned by the judging stage
+
+
+class Review(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    verdict: Literal["pass", "fail"] | None = None
+    note: Annotated[str, Field(max_length=10_000)] = ""
+    version: int = 0
+
+
+def owner_key(owner: str) -> str:
+    return hashlib.sha256(owner.strip().lower().encode()).hexdigest()
+
+
+def _iso(t: datetime) -> str:
+    return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _body_hash(body: dict) -> str:
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+
+
+def _item_id(run_id: str, question_id: str) -> str:
+    return f"{run_id}:{question_id}"
+
+
+class RunService:
+    def __init__(
+        self,
+        store: DocStore,
+        bank: QuestionBank,
+        read_current_index: Callable[[], str | None],
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        new_id: Callable[[], str] = lambda: uuid.uuid4().hex,
+    ):
+        self._store, self._bank = store, bank
+        self._current_index, self._now, self._new_id = read_current_index, now, new_id
+
+    # -- start ----------------------------------------------------------------------
+
+    def start(
+        self,
+        owner: str,
+        idempotency_key: str,
+        bank_version: str,
+        question_ids: list[str],
+        answer_model: str,
+        judge_model: str,
+        settings: Preferences,
+    ) -> dict:
+        """Create a queued run, or return the existing one for a repeated key and body.
+
+        `settings` is the owner's current preferences document; it is copied into the
+        run, so later edits do not change it."""
+        if not idempotency_key or len(idempotency_key) > 200:
+            raise InvalidInput("Idempotency-Key is required")
+        if bank_version != self._bank.bank_version:
+            raise InvalidInput("bank_version is not the current bank")
+        try:
+            selected = self._bank.select(question_ids)
+        except ValueError as e:
+            raise InvalidInput(str(e)) from None
+        body = {
+            "bank_version": bank_version,
+            "question_ids": list(question_ids),
+            "answer_model": answer_model,
+            "judge_model": judge_model,
+        }
+        owner_id = owner_key(owner)
+        idem_id = hashlib.sha256(f"{owner_id}:{idempotency_key}".encode()).hexdigest()
+
+        for _ in range(3):  # a rotation can race the pin; re-read the current index
+            index_version = self._current_index()
+            if not index_version:
+                raise StateConflict("no current index")
+            try:
+                run_id = self._store.transact(
+                    lambda tx, v=index_version: self._start_tx(
+                        tx, owner_id, idem_id, body, selected, settings, v
+                    )
+                )
+                break
+            except index_pins.IndexClaimed:
+                continue
+        else:
+            raise StateConflict("the index is being replaced; retry")
+        return self.get(owner, run_id)
+
+    def _start_tx(
+        self, tx: Tx, owner_id, idem_id, body, selected, settings, index_version
+    ):
+        body_hash = _body_hash(body)
+        prior = tx.get(IDEM, idem_id)
+        if prior:
+            if prior["body_hash"] != body_hash:
+                raise IdempotencyConflict("Idempotency-Key was used with another body")
+            return prior["run_id"]
+        slot = tx.get(SLOTS, owner_id)
+        if slot and slot.get("run_id"):
+            raise ActiveRunExists(slot["run_id"])
+        run_id = self._new_id()
+        now = _iso(self._now())
+        tx.set(
+            RUNS,
+            run_id,
+            {
+                "id": run_id,
+                "owner": owner_id,
+                "state": "queued",
+                "created_at": now,
+                "updated_at": now,
+                "revision": 0,
+                "bank_version": body["bank_version"],
+                "index_version": index_version,
+                "question_ids": body["question_ids"],
+                "configuration": {
+                    "answer_model": body["answer_model"],
+                    "judge_model": body["judge_model"],
+                    "favorites": list(settings.favorites),
+                    "free_fallbacks": list(settings.free_fallbacks),
+                    "paid_opt_in": settings.paid_opt_in,
+                    "settings_version": settings.version,
+                },
+                "resume_at": None,
+                "error_code": None,
+                "tombstoned": False,
+            },
+        )
+        for q in selected:
+            tx.set(
+                ITEMS,
+                _item_id(run_id, q.id),
+                {
+                    "run_id": run_id,
+                    "owner": owner_id,
+                    "question_id": q.id,
+                    "question": q.model_dump(mode="json", exclude_none=True),
+                    "stage": "answer",
+                    "revision": 0,
+                    "attempts": [],
+                    "review": None,
+                },
+            )
+        tx.set(SLOTS, owner_id, {"run_id": run_id})
+        tx.set(IDEM, idem_id, {"body_hash": body_hash, "run_id": run_id})
+        index_pins.pin(tx, index_version, run_id)
+        return run_id
+
+    # -- reads ----------------------------------------------------------------------
+
+    def _run_doc(self, tx: Tx, owner_id: str, run_id: str) -> dict:
+        doc = tx.get(RUNS, run_id)
+        if not doc or doc["owner"] != owner_id or doc["tombstoned"]:
+            raise NotFound(run_id)
+        return doc
+
+    def _view(self, doc: dict, items: list[dict]) -> dict:
+        done = sum(1 for i in items if i["stage"] == "complete")
+        public = {k: v for k, v in doc.items() if k not in ("owner", "tombstoned")}
+        return {
+            **public,
+            "completed": done,
+            "pending": len(items) - done,
+        }
+
+    def get(self, owner: str, run_id: str) -> dict:
+        owner_id = owner_key(owner)
+        doc = self._store.transact(lambda tx: self._run_doc(tx, owner_id, run_id))
+        return self._view(doc, self._store.find(ITEMS, "run_id", run_id))
+
+    def list(self, owner: str, limit: int = 20, cursor: str | None = None) -> dict:
+        """Newest first. A cursor is opaque and only valid for the same owner's list."""
+        if not 1 <= limit <= 100:
+            raise InvalidInput("limit must be 1 to 100")
+        owner_id = owner_key(owner)
+        runs = [
+            r for r in self._store.find(RUNS, "owner", owner_id) if not r["tombstoned"]
+        ]
+        runs.sort(key=lambda r: (r["created_at"], r["id"]), reverse=True)
+        if cursor:
+            try:
+                after = tuple(json.loads(base64.urlsafe_b64decode(cursor)))
+            except (ValueError, TypeError):
+                raise InvalidInput("invalid cursor") from None
+            runs = [r for r in runs if (r["created_at"], r["id"]) < after]
+        page = runs[:limit]
+        nxt = None
+        if len(runs) > limit:
+            last = page[-1]
+            nxt = base64.urlsafe_b64encode(
+                json.dumps([last["created_at"], last["id"]]).encode()
+            ).decode()
+        views = [
+            self._view(r, self._store.find(ITEMS, "run_id", r["id"])) for r in page
+        ]
+        return {"runs": views, "next_cursor": nxt}
+
+    def get_item(self, owner: str, run_id: str, question_id: str) -> dict:
+        owner_id = owner_key(owner)
+
+        def tx_fn(tx):
+            self._run_doc(tx, owner_id, run_id)
+            item = tx.get(ITEMS, _item_id(run_id, question_id))
+            if not item:
+                raise NotFound(question_id)
+            return item
+
+        item = self._store.transact(tx_fn)
+        return {k: v for k, v in item.items() if k != "owner"}
+
+    # -- evidence -------------------------------------------------------------------
+
+    def record_attempt(
+        self,
+        owner: str,
+        run_id: str,
+        question_id: str,
+        attempt: dict | Attempt,
+        expected_revision: int,
+        next_stage: Stage,
+    ) -> dict:
+        """Persist an attempt and advance the item's stage in one transaction.
+
+        `expected_revision` fences stale writers (`StaleWrite`). The write is accepted
+        in any non-deleted state so the outstanding result of a cancelled run is kept,
+        but never after deletion. Answer evidence must carry the run's pinned index
+        version, and citations must come from the retrieved passages."""
+        try:
+            att = (
+                attempt
+                if isinstance(attempt, Attempt)
+                else Attempt.model_validate(attempt)
+            )
+        except ValidationError as e:
+            raise InvalidInput(f"attempt: {len(e.errors())} invalid field(s)") from None
+        if next_stage not in ("answer", "judge", "complete"):
+            raise InvalidInput("unknown stage")
+        owner_id = owner_key(owner)
+
+        def tx_fn(tx):
+            run = self._run_doc(tx, owner_id, run_id)
+            item = tx.get(ITEMS, _item_id(run_id, question_id))
+            if not item:
+                raise NotFound(question_id)
+            if item["revision"] != expected_revision:
+                raise StaleWrite(question_id)
+            if att.stage == "answer" and att.error_kind is None:
+                if att.index_version != run["index_version"]:
+                    raise InvalidInput("evidence must use the run's pinned index")
+                known = {r.passage_id for r in att.retrieved}
+                if not set(att.citations) <= known:
+                    raise InvalidInput("citation is not among the retrieved passages")
+            item["attempts"] = [*item["attempts"], att.model_dump(mode="json")]
+            item["stage"] = next_stage
+            item["revision"] += 1
+            tx.set(ITEMS, _item_id(run_id, question_id), item)
+            return item
+
+        item = self._store.transact(tx_fn)
+        return {k: v for k, v in item.items() if k != "owner"}
+
+    # -- state and deletion ---------------------------------------------------------
+
+    def set_state(
+        self,
+        owner: str,
+        run_id: str,
+        state: str,
+        resume_at: str | None = None,
+        error_code: str | None = None,
+    ) -> dict:
+        """Move a run and keep the active slot in step: states that hold the slot keep
+        it, terminal states release it. Lifecycle rules belong to the worker (#96)."""
+        if state not in STATES:
+            raise InvalidInput("unknown state")
+        owner_id = owner_key(owner)
+
+        def tx_fn(tx):
+            run = self._run_doc(tx, owner_id, run_id)
+            if run["state"] == "cancelled" and state != "cancelled":
+                raise StateConflict("cancelled runs cannot restart")
+            slot = tx.get(SLOTS, owner_id) or {}
+            if state in ACTIVE:
+                if slot.get("run_id") not in (None, run_id):
+                    raise ActiveRunExists(slot["run_id"])
+                tx.set(SLOTS, owner_id, {"run_id": run_id})
+            elif slot.get("run_id") == run_id:
+                tx.set(SLOTS, owner_id, {"run_id": None})
+            run.update(
+                state=state,
+                resume_at=resume_at,
+                error_code=error_code,
+                updated_at=_iso(self._now()),
+                revision=run["revision"] + 1,
+            )
+            tx.set(RUNS, run_id, run)
+
+        self._store.transact(tx_fn)
+        return self.get(owner, run_id)
+
+    def delete(self, owner: str, run_id: str) -> None:
+        """Tombstone a terminal run and release its index pin, then purge its items.
+        Idempotent: `purge` finishes any run left tombstoned by an interruption."""
+        owner_id = owner_key(owner)
+
+        def tx_fn(tx):
+            run = self._run_doc(tx, owner_id, run_id)
+            if run["state"] not in TERMINAL:
+                raise StateConflict("only terminal runs can be deleted")
+            index_pins.unpin(tx, run["index_version"], run_id)
+            tx.set(
+                RUNS,
+                run_id,
+                {
+                    "id": run_id,
+                    "owner": owner_id,
+                    "state": run["state"],
+                    "index_version": run["index_version"],
+                    "tombstoned": True,
+                    "deleted_at": _iso(self._now()),
+                },
+            )
+
+        self._store.transact(tx_fn)
+        self.purge(run_id)
+
+    def purge(self, run_id: str) -> int:
+        """Delete the items of a tombstoned run; returns how many were removed."""
+        doc = self._store.transact(lambda tx: tx.get(RUNS, run_id))
+        if not doc or not doc["tombstoned"]:
+            raise StateConflict("run is not deleted")
+        items = self._store.find(ITEMS, "run_id", run_id)
+        for item in items:
+            self._store.transact(
+                lambda tx, i=item: tx.delete(ITEMS, _item_id(run_id, i["question_id"]))
+            )
+        return len(items)
+
+    def purge_tombstoned(self, owner: str) -> int:
+        """Reconciliation: finish purging this owner's deleted runs."""
+        rows = self._store.find(RUNS, "owner", owner_key(owner))
+        return sum(self.purge(r["id"]) for r in rows if r["tombstoned"])

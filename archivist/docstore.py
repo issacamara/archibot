@@ -9,6 +9,8 @@ of side effects other than `tx` calls.
 
 from __future__ import annotations
 
+import random
+import time
 from collections.abc import Callable
 from typing import Protocol, TypeVar
 
@@ -52,6 +54,7 @@ class FirestoreDocStore:
     failure that callers can handle, not as an import-time or startup crash."""
 
     MAX_ATTEMPTS = 20
+    OUTER_ATTEMPTS = 6  # whole-transaction retries after the client's own
 
     def __init__(self, project: str | None = None):
         self._project, self._client = project, None
@@ -64,6 +67,7 @@ class FirestoreDocStore:
         return self._client
 
     def transact(self, fn):
+        from google.api_core.exceptions import Aborted
         from google.cloud import firestore
 
         db = self._db()
@@ -79,7 +83,17 @@ class FirestoreDocStore:
                     tx.delete(ref)
             return result
 
-        return run(db.transaction(max_attempts=self.MAX_ATTEMPTS))
+        for attempt in range(self.OUTER_ATTEMPTS):
+            try:
+                return run(db.transaction(max_attempts=self.MAX_ATTEMPTS))
+            except (ValueError, Aborted) as e:
+                # the client gave up on contention (ValueError "Failed to commit");
+                # other ValueErrors come from the callback and are not retried
+                if isinstance(e, ValueError) and "Failed to commit" not in str(e):
+                    raise
+                if attempt == self.OUTER_ATTEMPTS - 1:
+                    raise
+                time.sleep(random.uniform(0.02, 0.2))  # noqa: S311 - jitter only
 
     def find(self, collection, field, value):
         query = self._db().collection(collection).where(field, "==", value)

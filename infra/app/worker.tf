@@ -29,7 +29,8 @@ locals {
 # Timing relationship (finding of the #96 QA). The engine takes a 600 s lease per stage and does not renew it during a
 # provider call. A request that outlives the lease can lose its result as uncertain_attempt, and a retry that arrives
 # before the lease expires only gets a 503. So: request timeout < lease TTL < retry spacing. The Cloud Tasks
-# per-task dispatch deadline is set by the sender (archivist/cloudtasks.py, default 10 minutes), not by the queue; the
+# per-task dispatch deadline is set by the sender (archivist/cloudtasks.py DISPATCH_DEADLINE = 570s, not the 10 minute
+# default), not by the queue; it sits above the Cloud Run request timeout (540 s) and below the lease (600 s). The
 # Cloud Run request timeout below is the bound that holds for every attempt.
 resource "terraform_data" "worker_timing" {
   lifecycle {

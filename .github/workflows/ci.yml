@@ -181,7 +181,7 @@ jobs:
             code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
               -d '{"run_id":"r","item_id":"i","stage":"answer","revision":1}' "http://127.0.0.1:18080${path}")"
             echo "POST ${path} without a token: ${code}"
-            case "$code" in 401|403|404) ;; *) echo "expected 401, 403 or 404, got ${code}"; exit 1 ;; esac
+            case "$code" in 401|403) ;; *) echo "expected 401 or 403, got ${code}"; exit 1 ;; esac
           done
 
   security:

@@ -19,9 +19,10 @@ from dataclasses import dataclass
 from typing import Literal
 
 from fastapi import FastAPI, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from archivist import judging, quota
 from archivist.catalog import Catalog, FirestoreCatalogStore
@@ -176,7 +177,12 @@ def create_app(
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
         if scheme.lower() != "bearer" or not token:
             raise Denied(401)
-        if not verifier()(token):
+        try:
+            verify_token = verifier()
+        except RuntimeError:
+            # unconfigured worker: it cannot verify anyone, so nobody is authenticated
+            raise Denied(401) from None
+        if not verify_token(token):
             raise Denied(403)
         return get_engine()
 
@@ -196,10 +202,14 @@ def create_app(
         return {"status": "ok"}
 
     @app.post(STAGE_PATH)
-    def stage(task: StageTask, request: Request):
-        eng = authenticate(
-            request
-        )  # after body parsing: a bad body from Tasks is a 422
+    async def stage(request: Request):
+        # authentication first, so an unauthenticated caller never learns about body
+        # validation (401/403, not 422); the body is parsed only for a verified caller
+        eng = await run_in_threadpool(authenticate, request)
+        try:
+            task = StageTask.model_validate_json(await request.body())
+        except ValidationError:
+            return JSONResponse({"error": "validation"}, status_code=422)
         try:
             outcome = eng.handle_stage(
                 task.run_id, task.item_id, task.stage, task.revision

@@ -100,7 +100,7 @@ def test_the_app_starts_without_configuration_and_fails_closed():
     c = TestClient(app, raise_server_exceptions=False)
     assert c.get("/health").status_code == 200
     r = c.post(STAGE_PATH, json={}, headers=GOOD)
-    assert r.status_code in (422, 500)
+    assert r.status_code in (401, 403)
 
 
 BODY = {"run_id": "r", "item_id": "Q01", "stage": "answer", "revision": 1}
@@ -113,6 +113,28 @@ def test_unconfigured_worker_answers_401_without_a_token_never_500(path):
     c = TestClient(create_app(), raise_server_exceptions=False)
     for headers in ({}, {"authorization": "Basic abc"}, {"authorization": "Bearer "}):
         assert c.post(path, json=BODY, headers=headers).status_code == 401
+
+
+@pytest.mark.parametrize("path", [STAGE_PATH, RECONCILE_PATH])
+def test_unconfigured_worker_with_a_bearer_token_fails_closed_never_500(
+    path, monkeypatch
+):
+    for v in ("WORKER_URL", "TASKS_SERVICE_ACCOUNT", "ALLOWED_PRINCIPALS"):
+        monkeypatch.delenv(v, raising=False)
+    c = TestClient(create_app(), raise_server_exceptions=False)
+    r = c.post(path, json=BODY, headers={"authorization": "Bearer junk-token"})
+    assert r.status_code in (401, 403)
+    assert c.post(path, json=BODY).status_code == 401
+
+
+def test_authentication_runs_before_body_validation():
+    c = client(Env(ids=("Q01",)))
+    for bad in ({"nope": 1}, {}):
+        assert c.post(STAGE_PATH, json=bad).status_code == 401
+        r = c.post(STAGE_PATH, json=bad, headers={"authorization": "Bearer other"})
+        assert r.status_code == 403
+    r = c.post(STAGE_PATH, content=b"not json", headers=GOOD)
+    assert r.status_code == 422
 
 
 @pytest.mark.parametrize("path", [STAGE_PATH, RECONCILE_PATH])

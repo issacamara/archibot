@@ -136,5 +136,8 @@ def test_heartbeat_alert_watches_the_reconcile_path():
 def test_ci_worker_rejection_check_accepts_only_denied_statuses():
     ci = (INFRA.parent.parent / ".github/workflows/ci.yml").read_text()
     step = ci.split("Worker image check")[1].split("\n  security:")[0]
-    assert "401|403|404" in step
+    assert "401|403)" in step
+    assert (
+        "404" not in step.split("without a token")[1]
+    )  # 404 would mask a wrong app or command
     assert "-ge 400" not in step

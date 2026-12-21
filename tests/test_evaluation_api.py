@@ -752,7 +752,7 @@ def test_service_scopes_every_call_to_the_owner():
         lambda: svc.detail(OTHER, env.rid),
         lambda: svc.delete(OTHER, env.rid),
         lambda: svc.review_item(OTHER, env.rid, "Q01", 0, {"note": "x"}),
-        lambda: svc.action_replayed(OTHER, env.rid, "k", {"action": "pause"}),
+        lambda: svc.claim_action(OTHER, env.rid, "k", {"action": "pause"}),
     ):
         with pytest.raises(runs.NotFound):
             call()
@@ -837,3 +837,103 @@ def test_evaluation_schemas_match_the_contract():
         if code in ("StartRequest", "ActionRequest", "ReviewPatch"):
             assert got.get("additionalProperties") is False
             assert want.get("additionalProperties") is False
+
+
+# -- QA findings on #97 (issue #114) -----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "method,path", [r for r in ROUTES if r[0] in ("post", "patch")]
+)
+def test_owner_check_runs_before_a_malformed_body_is_parsed(method, path):
+    env, _ = started()
+    c = make_api(env, who=SA, allowed={OWNER, SA})
+    headers = {**hdr(SA), "Content-Type": "application/json", "If-Match": '"0"'}
+    r = getattr(c, method)(path, headers=headers, content="{not json")
+    assert r.status_code == 403 and r.json()["error"] == "forbidden"
+    # the owner still gets the shape error for the same request
+    owner_headers = {**headers, **hdr(OWNER)}
+    r = getattr(make_api(env), method)(path, headers=owner_headers, content="{not json")
+    assert r.status_code == 400
+
+
+def test_an_oversized_if_match_is_422_not_500():
+    env, c = started(ids=("Q01",))
+    env.drain()
+    for etag in ('"' + "9" * 5000 + '"', '"' + "9" * 19 + '"'):
+        r = review(c, env.rid, {"note": "x"}, etag)
+        assert r.status_code == 422, etag[:10]
+    assert env.item("Q01")["review"] is None
+
+
+def test_delete_succeeds_once_tombstoned_and_reconciliation_purges(monkeypatch):
+    env, c = started(ids=("Q01",))
+    act(c, env.rid, "cancel", "c")
+    svc = c.app.state.evaluations.service()
+    monkeypatch.setattr(svc, "purge", lambda rid: (_ for _ in ()).throw(OSError("x")))
+    assert c.delete(f"/api/evaluations/{env.rid}").status_code == 204
+    assert c.get(f"/api/evaluations/{env.rid}").status_code == 404
+    assert [k for k in env.docs.docs if k[0] == "evaluation_items"]  # left behind
+    monkeypatch.undo()
+    stats = c.app.state.evaluations.engine(OWNER).reconcile()
+    assert stats["purged"] == 1
+    assert not [k for k in env.docs.docs if k[0] == "evaluation_items"]
+
+
+def test_reconciliation_survives_a_failing_purge(monkeypatch):
+    env, c = started(ids=("Q01",))
+    act(c, env.rid, "cancel", "c")
+    svc = c.app.state.evaluations.service()
+    svc.tombstone(OWNER, env.rid)
+    monkeypatch.setattr(svc, "purge", lambda rid: (_ for _ in ()).throw(OSError("x")))
+    assert c.app.state.evaluations.engine(OWNER).reconcile()["purged"] == 0
+    assert ("evaluation_worker", "heartbeat") in env.docs.docs
+
+
+def test_start_with_more_than_70_questions_names_the_field():
+    r = make_api().post(
+        "/api/evaluations",
+        headers=idem(),
+        json=start_body(question_ids=[f"Q{i:03d}" for i in range(71)]),
+    )
+    assert r.status_code == 400
+    assert r.json()["message"] == "Invalid request: question_ids"
+
+
+def test_contract_bounds_the_question_selection():
+    spec = yaml.safe_load(CONTRACT.read_text())
+    ids = spec["components"]["schemas"]["EvaluationStart"]["properties"]["question_ids"]
+    assert ids["maxItems"] == 70
+
+
+def test_concurrent_same_key_action_is_applied_once(monkeypatch):
+    env, c = started(ids=("Q01",))
+    eng = c.app.state.evaluations.engine(OWNER)
+    real, calls, inner = eng.pause, [], []
+
+    def pause_with_a_racing_duplicate(run_id):
+        calls.append(run_id)
+        if not inner:  # the same key arrives while the first request is applying
+            inner.append(act(c, env.rid, "pause", "race"))
+        return real(run_id)
+
+    monkeypatch.setattr(eng, "pause", pause_with_a_racing_duplicate)
+    first = act(c, env.rid, "pause", "race")
+    assert first.status_code == 202 and inner[0].status_code == 202
+    assert len(calls) == 1  # the duplicate did not apply the action again
+
+
+def test_a_failed_action_releases_its_key_for_a_retry():
+    env, c = started(ids=("Q01",))
+    bad = act(c, env.rid, "retry", "r", item_ids=["Q99"])
+    assert bad.status_code == 422  # refused by the engine
+    again = act(c, env.rid, "pause", "r")  # the key was not spent by the failure
+    assert again.status_code == 202 and again.json()["state"] == "paused"
+
+
+def test_cancel_of_a_cancelled_run_is_a_no_op_and_retry_is_refused():
+    env, c = started(ids=("Q01",))
+    assert act(c, env.rid, "cancel", "c1").json()["state"] == "cancelled"
+    again = act(c, env.rid, "cancel", "c2")
+    assert again.status_code == 202 and again.json()["state"] == "cancelled"
+    assert act(c, env.rid, "retry", "t1").status_code == 409

@@ -4,7 +4,9 @@ Thin HTTP layer over `RunService` (persistence, idempotency, review compare-and-
 `Engine` (pause, resume, cancel, retry and dispatch). Contract: docs/architecture/
 evaluation/contracts.md and docs/architecture/contracts/openapi.yaml.
 
-Status codes: 400 malformed body or parameter (shape), 403 any non-owner, 404 absent,
+Status codes: 400 malformed body, field-level body error (bad verdict, over-long note,
+too many or empty ids, unknown field) or non-integer parameter, 403 any non-owner
+(checked before the body is read, so a non-owner never gets a 400), 404 absent,
 deleted or another owner's run, 409 state conflict or Idempotency-Key reuse, 412 stale
 If-Match, 422 invalid input (blank Idempotency-Key, empty or unknown question ids,
 incompatible models, bad cursor), 503 index or queue not ready. 409, 412 and 422 use
@@ -21,7 +23,8 @@ from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, Request, Response
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from archivist import preferences as prefs_mod
@@ -61,6 +64,24 @@ RunState = Literal[
 ItemStatus = Literal["pending", "complete", "failed", "unprocessed"]
 ModelId = Annotated[str, StringConstraints(min_length=1, max_length=200)]
 MAX_NOTE = 10_000
+MAX_QUESTIONS = 70
+MAX_IF_MATCH_DIGITS = 18  # a review version is a small counter; bounds int()
+
+
+class OwnerFirstRoute(APIRoute):
+    """Run the owner check before FastAPI reads or parses the request body, so a
+    non-owner never learns anything from a 400 on a malformed body."""
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def owner_first(request: Request):
+            require_owner(request)
+            return await handler(request)
+
+        return owner_first
+
+
 Owner = Annotated[str, Depends(require_owner)]  # runs before the body is parsed
 
 
@@ -68,13 +89,13 @@ Owner = Annotated[str, Depends(require_owner)]  # runs before the body is parsed
 
 
 class StartRequest(BaseModel):
-    """Selection limits (1 to 70 distinct known ids) are enforced by the service so a
-    bad selection is a 422 invalid input, like every other semantic check."""
+    """More than 70 ids is a body-shape error (400, field `question_ids`); an empty,
+    duplicate or unknown selection is a semantic 422 checked by the service."""
 
     model_config = ConfigDict(extra="forbid")
 
     bank_version: str
-    question_ids: list[str]
+    question_ids: Annotated[list[str], Field(max_length=MAX_QUESTIONS)]
     answer_model: ModelId
     judge_model: ModelId
 
@@ -403,6 +424,7 @@ def install(
     current_index: Callable[[], str | None],
     project: str | None = None,
 ) -> RunService:
+    router = APIRouter(route_class=OwnerFirstRoute)
     holder: dict = {"svc": None, "engines": {}}
     lock = threading.RLock()  # engine() builds the service under the same lock
     bank_ids = {q.id for q in bank.items}
@@ -468,7 +490,7 @@ def install(
     def run_out(view: dict) -> RunOut:
         return RunOut.model_validate(view)
 
-    @app.post("/api/evaluations", status_code=202)
+    @router.post("/api/evaluations", status_code=202)
     def start_run(
         owner: Owner, body: StartRequest, request: Request, response: Response
     ) -> RunOut:
@@ -513,14 +535,14 @@ def install(
         response.headers["Location"] = f"/api/evaluations/{view['id']}"
         return run_out(view)
 
-    @app.get("/api/evaluations")
+    @router.get("/api/evaluations")
     def list_runs(owner: Owner, limit: int = 20, cursor: str | None = None) -> RunPage:
         page = guard(lambda: service().list(owner, limit, cursor))
         return RunPage(
             runs=[run_out(r) for r in page["runs"]], next_cursor=page["next_cursor"]
         )
 
-    @app.get("/api/evaluations/{run_id}")
+    @router.get("/api/evaluations/{run_id}")
     def run_detail(owner: Owner, run_id: str) -> RunDetail:
 
         view, items = guard(lambda: service().detail(owner, run_id))
@@ -530,7 +552,7 @@ def install(
             report=build_report(items),
         )
 
-    @app.get("/api/evaluations/{run_id}/items/{item_id}")
+    @router.get("/api/evaluations/{run_id}/items/{item_id}")
     def read_item(
         owner: Owner, run_id: str, item_id: str, response: Response
     ) -> ItemOut:
@@ -538,7 +560,7 @@ def install(
         response.headers["ETag"] = etag(out.review.version)
         return out
 
-    @app.post("/api/evaluations/{run_id}/actions", status_code=202)
+    @router.post("/api/evaluations/{run_id}/actions", status_code=202)
     def run_action(
         owner: Owner, run_id: str, body: ActionRequest, request: Request
     ) -> RunOut:
@@ -547,19 +569,22 @@ def install(
 
         def act() -> dict:
             svc = service()
-            if svc.action_replayed(owner, run_id, key, fingerprint):
+            # claimed atomically first: of concurrent same-key requests one applies
+            # the action and the others return the current run
+            if svc.claim_action(owner, run_id, key, fingerprint):
                 return svc.get(owner, run_id)
             eng = engine(owner)
-            if body.action == "retry":
-                view = eng.retry(run_id, body.item_ids)
-            else:
-                view = getattr(eng, body.action)(run_id)
-            svc.remember_action(owner, run_id, key, fingerprint)
-            return view
+            try:
+                if body.action == "retry":
+                    return eng.retry(run_id, body.item_ids)
+                return getattr(eng, body.action)(run_id)
+            except BaseException:
+                svc.release_action(owner, run_id, key)  # a failed action can be retried
+                raise
 
         return run_out(guard(act))
 
-    @app.patch("/api/evaluations/{run_id}/items/{item_id}/review")
+    @router.patch("/api/evaluations/{run_id}/items/{item_id}/review")
     def patch_review(
         owner: Owner,
         run_id: str,
@@ -569,7 +594,13 @@ def install(
         response: Response,
     ) -> ReviewOut:
         header = request.headers.get("if-match", "").strip()
-        if not header.startswith('"') or not header.strip('"').isdigit():
+        digits = header.strip('"')
+        if (
+            not header.startswith('"')
+            or not digits.isascii()
+            or not digits.isdigit()
+            or len(digits) > MAX_IF_MATCH_DIGITS
+        ):
             raise ApiError(
                 422, "validation", "If-Match with the review ETag is required."
             )
@@ -581,16 +612,22 @@ def install(
 
         def edit() -> dict:
             svc = service()
-            svc.review_item(owner, run_id, item_id, int(header.strip('"')), changes)
+            svc.review_item(owner, run_id, item_id, int(digits), changes)
             return svc.get_item(owner, run_id, item_id)
 
         out = review_out(guard(edit))
         response.headers["ETag"] = etag(out.version)
         return out
 
-    @app.delete("/api/evaluations/{run_id}", status_code=204)
+    @router.delete("/api/evaluations/{run_id}", status_code=204)
     def delete_run(owner: Owner, run_id: str) -> Response:
-        guard(lambda: service().delete(owner, run_id))
+        svc = service()
+        guard(lambda: svc.tombstone(owner, run_id))  # the run is gone for the owner
+        try:  # the purge is asynchronous: a failure is left to reconciliation
+            svc.purge(run_id)
+        except Exception as e:
+            log.error("purge_deferred type=%s", type(e).__name__)
         return Response(status_code=204)
 
+    app.router.routes.extend(router.routes)  # plain routes, in registration order
     app.state.evaluations = SimpleNamespace(service=service, engine=engine)

@@ -1004,7 +1004,7 @@ export interface components {
         EvaluationStart: {
             /** @description Must be the current bank_version of GET /api/evaluation/questions. */
             bank_version: string;
-            /** @description One to 70 distinct bank IDs, in the order to run. An empty, duplicate or unknown selection is 422. */
+            /** @description One to 70 distinct bank IDs, in the order to run. More than 70 entries is a 400 body-shape error; an empty, duplicate or unknown selection is 422. */
             question_ids: string[];
             answer_model: string;
             /** @description Must differ from the answer model */

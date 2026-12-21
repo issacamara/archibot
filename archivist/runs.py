@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -38,6 +39,8 @@ RUNS, ITEMS, SLOTS, IDEM = (
     "evaluation_slots",
     "evaluation_idempotency",
 )
+log = logging.getLogger(__name__)
+
 ACTIVE = frozenset({"queued", "running", "paused", "waiting_for_quota_reset"})
 TERMINAL = frozenset({"completed", "completed_with_errors", "cancelled"})
 STATES = ACTIVE | TERMINAL
@@ -417,10 +420,13 @@ class RunService:
 
         return self._store.transact(tx_fn)
 
-    def action_replayed(self, owner: str, run_id: str, key: str, body: dict) -> bool:
-        """True when this Idempotency-Key already applied this exact action to the run
-        (the caller then returns the current run). The same key with another action is
-        `IdempotencyConflict`."""
+    def claim_action(self, owner: str, run_id: str, key: str, body: dict) -> bool:
+        """Claim this Idempotency-Key for the action in one transaction before it is
+        applied. False: the caller owns the claim and must apply the action (and call
+        `release_action` if that fails). True: the key already applied, or is applying,
+        this exact action, so the caller returns the current run. The same key with
+        another action is `IdempotencyConflict`. Concurrent same-key requests cannot
+        both win the claim."""
         check_key(key)
         owner_id = owner_key(owner)
         h = _action_key_id(owner_id, run_id, key)
@@ -428,24 +434,21 @@ class RunService:
         def tx_fn(tx):
             self._run_doc(tx, owner_id, run_id)
             prior = tx.get(IDEM, h)
-            if not prior:
-                return False
-            if prior["body_hash"] != _body_hash(body):
-                raise IdempotencyConflict(
-                    "Idempotency-Key was used with another action"
-                )
-            return True
+            if prior:
+                if prior["body_hash"] != _body_hash(body):
+                    raise IdempotencyConflict(
+                        "Idempotency-Key was used with another action"
+                    )
+                return True
+            tx.set(IDEM, h, {"body_hash": _body_hash(body), "run_id": run_id})
+            return False
 
         return self._store.transact(tx_fn)
 
-    def remember_action(self, owner: str, run_id: str, key: str, body: dict) -> None:
-        owner_id = owner_key(owner)
-        h = _action_key_id(owner_id, run_id, key)
-        self._store.transact(
-            lambda tx: tx.set(
-                IDEM, h, {"body_hash": _body_hash(body), "run_id": run_id}
-            )
-        )
+    def release_action(self, owner: str, run_id: str, key: str) -> None:
+        """Drop a claim whose action failed, so the same key can be retried."""
+        h = _action_key_id(owner_key(owner), run_id, key)
+        self._store.transact(lambda tx: tx.delete(IDEM, h))
 
     # -- evidence -------------------------------------------------------------------
 
@@ -547,6 +550,12 @@ class RunService:
     def delete(self, owner: str, run_id: str) -> None:
         """Tombstone a terminal run and release its index pin, then purge its items.
         Idempotent: `purge` finishes any run left tombstoned by an interruption."""
+        self.tombstone(owner, run_id)
+        self.purge(run_id)
+
+    def tombstone(self, owner: str, run_id: str) -> None:
+        """The owner-visible half of deletion: hide the run, refuse later writes and
+        release the index pin. Purging items is left to `purge` or reconciliation."""
         owner_id = owner_key(owner)
 
         def tx_fn(tx):
@@ -570,7 +579,6 @@ class RunService:
             )
 
         self._store.transact(tx_fn)
-        self.purge(run_id)
 
     def purge(self, run_id: str) -> int:
         """Delete the items of a tombstoned run; returns how many were removed."""
@@ -587,4 +595,11 @@ class RunService:
     def purge_tombstoned(self, owner: str) -> int:
         """Reconciliation: finish purging this owner's deleted runs."""
         rows = self._store.find(RUNS, "owner", owner_key(owner))
-        return sum(self.purge(r["id"]) for r in rows if r["tombstoned"])
+        total = 0
+        for r in rows:
+            if r.get("tombstoned"):
+                try:
+                    total += self.purge(r["id"])
+                except Exception as e:  # one failure must not block the others
+                    log.error("purge_failed run=%s type=%s", r["id"], type(e).__name__)
+        return total

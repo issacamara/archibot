@@ -561,11 +561,16 @@ class Engine:
         self._advance(tx, run, {item["question_id"]: item} if item else None)
 
     def reconcile(self) -> dict:
-        """Recurring task: schedule the successor, recover expired leases, send unsent
-        intents, replace tasks that never ran, and write the heartbeat."""
+        """Recurring task: schedule the successor, finish purging deleted runs, recover
+        expired leases, send unsent intents, replace tasks that never ran, and write
+        the heartbeat."""
         self._ensure_reconciler()  # first: the chain survives a failure below
-        stats = {"recovered": 0, "dispatched": 0, "redispatched": 0}
+        stats = {"recovered": 0, "dispatched": 0, "redispatched": 0, "purged": 0}
         now = self._now()
+        try:  # deleted runs: finish the asynchronous purge of their items
+            stats["purged"] = self._svc.purge_tombstoned(self._owner)
+        except Exception as e:  # never blocks lease recovery or dispatch
+            log.error("purge_error type=%s", type(e).__name__)
         for found in self._store.find(RUNS, "owner", self._owner_id):
             if found.get("tombstoned") or not (
                 found["state"] in WAKEABLE

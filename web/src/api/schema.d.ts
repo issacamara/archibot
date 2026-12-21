@@ -164,6 +164,187 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Owner-only OpenRouter catalog of compatible models, cached for 24 hours */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Cached snapshot with prices, context, availability and free status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ModelCatalog"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                /** @description No cached snapshot and the provider listing is unavailable (error=not_ready) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh the catalog now; a failed refresh keeps the last good snapshot */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Fresh snapshot */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ModelCatalog"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                /** @description No cached snapshot and the provider listing is unavailable (error=not_ready) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Owner preferences (named defaults until first saved); ETag is the version */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Preferences */
+                200: {
+                    headers: {
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Settings"];
+                    };
+                };
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+            };
+        };
+        /** Replace preferences; requires If-Match with the current ETag */
+        put: {
+            parameters: {
+                query?: never;
+                header: {
+                    "If-Match": string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SettingsUpdate"];
+                };
+            };
+            responses: {
+                /** @description Saved with the next version */
+                200: {
+                    headers: {
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Settings"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                401: components["responses"]["Unauthorized"];
+                403: components["responses"]["Forbidden"];
+                /** @description Stale If-Match (error=validation); reload and retry */
+                412: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Missing If-Match, unknown or incompatible model, paid selection without opt-in, non-free fallback, identical answer and judge, or bad question IDs (error=validation) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/entries": {
         parameters: {
             query?: never;
@@ -319,6 +500,46 @@ export interface components {
         QuestionBank: {
             bank_version: string;
             items: components["schemas"]["EvaluationQuestion"][];
+        };
+        ModelInfo: {
+            id: string;
+            provider: string;
+            name: string;
+            /** @description Roles the model can fill; judge needs structured-output support. Embedding models are never listed. */
+            roles: ("answer" | "judge")[];
+            context_length?: number;
+            /** @description USD per token; omitted when unknown. Unknown prices never qualify for automatic fallback. */
+            prompt_price?: number;
+            /** @description USD per token; omitted when unknown. */
+            completion_price?: number;
+            /** @description False once OpenRouter stops listing the model; retained so choices can be explained. */
+            available: boolean;
+            /** @description True only when both prices are known to be zero. */
+            free: boolean;
+            /** @description First listed by the latest refresh. */
+            new: boolean;
+            /** @description Prices differ from the previous snapshot. */
+            price_changed: boolean;
+        };
+        ModelCatalog: {
+            /** Format: date-time */
+            refreshed_at: string;
+            models: components["schemas"]["ModelInfo"][];
+        };
+        SettingsUpdate: {
+            answer_model: string;
+            /** @description Must differ from the answer model */
+            judge_model: string;
+            favorites: string[];
+            /** @description Available models with known zero prices only. */
+            free_fallbacks: string[];
+            /** @description Required to select a paid answer or judge model. */
+            paid_opt_in: boolean;
+            question_ids: string[];
+        };
+        Settings: components["schemas"]["SettingsUpdate"] & {
+            /** @description Also the ETag; 0 until first saved. */
+            version: number;
         };
         Error: {
             /**

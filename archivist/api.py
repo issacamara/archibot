@@ -178,6 +178,20 @@ def _principal(request: Request) -> str:
     return request.headers.get(IDENTITY_HEADER, "").rsplit(":", 1)[-1].strip().lower()
 
 
+def require_owner(request: Request) -> str:
+    """The single human owner's principal; deployment service accounts are refused.
+    Terraform allows one human and a deployment service account through IAP."""
+    owners = {
+        email
+        for email in request.app.state.settings.allowed_principals
+        if not email.endswith(".gserviceaccount.com")
+    }
+    principal = _principal(request)
+    if owners != {principal}:
+        raise ApiError(403, "forbidden", "Only the owner can access evaluations.")
+    return principal
+
+
 def _guard(request: Request, settings: Settings) -> JSONResponse | None:
     if not request.url.path.startswith("/api"):  # /health and the static app are exempt
         return None
@@ -235,6 +249,8 @@ def create_app(
     build: str | None = None,
     entry_store=None,
     model_client: ModelClient | None = None,
+    catalog=None,
+    preference_store=None,
 ) -> FastAPI:
     """`store` defaults to the CORPUS_BUCKET GCS bucket; the index loads once at
     startup (lifespan, off the event loop) and is never reloaded: a new index takes
@@ -286,15 +302,14 @@ def create_app(
 
     @app.get("/api/evaluation/questions", response_model_exclude_none=True)
     def evaluation_questions(request: Request) -> QuestionBank:
-        # Terraform allows one human and a deployment service account through IAP.
-        owners = {
-            email
-            for email in settings.allowed_principals
-            if not email.endswith(".gserviceaccount.com")
-        }
-        if owners != {_principal(request)}:
-            raise ApiError(403, "forbidden", "Only the owner can access evaluations.")
+        require_owner(request)
         return bank
+
+    from archivist.model_routes import install as install_model_routes
+
+    install_model_routes(
+        app, bank, catalog, preference_store, os.environ.get("GOOGLE_CLOUD_PROJECT")
+    )
 
     @app.get("/health", include_in_schema=False)
     async def healthz(request: Request):

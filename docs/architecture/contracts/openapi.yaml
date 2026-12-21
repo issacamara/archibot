@@ -50,6 +50,61 @@ components:
           minItems: 70
           maxItems: 70
           items: {$ref: '#/components/schemas/EvaluationQuestion'}
+    ModelInfo:
+      type: object
+      required: [id, provider, name, roles, available, free, new, price_changed]
+      properties:
+        id: {type: string}
+        provider: {type: string}
+        name: {type: string}
+        roles:
+          type: array
+          items: {type: string, enum: [answer, judge]}
+          description: Roles the model can fill; judge needs structured-output support. Embedding models are never listed.
+        context_length: {type: integer}
+        prompt_price: {type: number, description: USD per token; omitted when unknown. Unknown prices never qualify for automatic fallback.}
+        completion_price: {type: number, description: USD per token; omitted when unknown.}
+        available: {type: boolean, description: False once OpenRouter stops listing the model; retained so choices can be explained.}
+        free: {type: boolean, description: True only when both prices are known to be zero.}
+        new: {type: boolean, description: First listed by the latest refresh.}
+        price_changed: {type: boolean, description: Prices differ from the previous snapshot.}
+    ModelCatalog:
+      type: object
+      required: [refreshed_at, models]
+      properties:
+        refreshed_at: {type: string, format: date-time}
+        models:
+          type: array
+          items: {$ref: '#/components/schemas/ModelInfo'}
+    SettingsUpdate:
+      type: object
+      additionalProperties: false
+      required: [answer_model, judge_model, favorites, free_fallbacks, paid_opt_in, question_ids]
+      properties:
+        answer_model: {type: string, minLength: 1}
+        judge_model: {type: string, minLength: 1, description: Must differ from the answer model, including aliases.}
+        favorites:
+          type: array
+          maxItems: 50
+          items: {type: string}
+        free_fallbacks:
+          type: array
+          maxItems: 50
+          description: Available models with known zero prices only.
+          items: {type: string}
+        paid_opt_in: {type: boolean, description: Required to select a paid answer or judge model.}
+        question_ids:
+          type: array
+          minItems: 1
+          maxItems: 70
+          items: {type: string}
+    Settings:
+      allOf:
+        - $ref: '#/components/schemas/SettingsUpdate'
+        - type: object
+          required: [version]
+          properties:
+            version: {type: integer, minimum: 0, description: Also the ETag; 0 until first saved.}
     Error:
       type: object
       required: [error, message]
@@ -229,6 +284,63 @@ paths:
               schema: {$ref: '#/components/schemas/QuestionBank'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+  /api/models:
+    get:
+      summary: Owner-only OpenRouter catalog of compatible models, cached for 24 hours
+      responses:
+        '200':
+          description: Cached snapshot with prices, context, availability and free status
+          content: {application/json: {schema: {$ref: '#/components/schemas/ModelCatalog'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503':
+          description: No cached snapshot and the provider listing is unavailable (error=not_ready)
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  /api/models/refresh:
+    post:
+      summary: Refresh the catalog now; a failed refresh keeps the last good snapshot
+      responses:
+        '200':
+          description: Fresh snapshot
+          content: {application/json: {schema: {$ref: '#/components/schemas/ModelCatalog'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503':
+          description: No cached snapshot and the provider listing is unavailable (error=not_ready)
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  /api/settings:
+    get:
+      summary: Owner preferences (named defaults until first saved); ETag is the version
+      responses:
+        '200':
+          description: Preferences
+          headers:
+            ETag: {schema: {type: string}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Settings'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    put:
+      summary: Replace preferences; requires If-Match with the current ETag
+      parameters:
+        - {name: If-Match, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/SettingsUpdate'}}}
+      responses:
+        '200':
+          description: Saved with the next version
+          headers:
+            ETag: {schema: {type: string}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Settings'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '412':
+          description: Stale If-Match (error=validation); reload and retry
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '422':
+          description: Missing If-Match, unknown or incompatible model, paid selection without opt-in, non-free fallback, identical answer and judge, or bad question IDs (error=validation)
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
   /api/entries:
     get:
       summary: List saved entries, newest first

@@ -276,9 +276,9 @@ function Setup({ data }: { data: Data }) {
         <button
           type="button"
           className="primary"
-          aria-disabled={count === 0 || phase === "starting"}
-          aria-describedby={count === 0 ? "selected-count" : undefined}
-          onClick={() => count > 0 && phase === "idle" && void start()}
+          disabled={count === 0}
+          aria-disabled={phase === "starting"}
+          onClick={() => phase === "idle" && void start()}
         >
           {count === 0 ? "Run 0 questions" : label}
         </button>

@@ -45,15 +45,21 @@ export function EvaluationProgress({ runId }: { runId: string }) {
   const h1 = useRef<HTMLHeadingElement>(null);
   const alive = useRef(true);
 
+  // Sequence guard: a slow older poll must not overwrite a newer response.
+  const issued = useRef(0);
+  const applied = useRef(0);
   const fetchRun = useCallback(async () => {
+    const mine = ++issued.current;
     try {
       const d = await getRun(runId);
-      if (!alive.current) return;
+      if (!alive.current || mine < applied.current) return;
+      applied.current = mine;
       setDetail(d);
       setOffline(false);
       setGone(null);
     } catch (e) {
-      if (!alive.current) return;
+      if (!alive.current || mine < applied.current) return;
+      applied.current = mine;
       if (e instanceof ApiError && (e.status === 404 || e.status === 403))
         setGone(problemFrom(e, "Loading the run"));
       else setOffline(true); // keep what we have and try again on the next tick
@@ -87,7 +93,10 @@ export function EvaluationProgress({ runId }: { runId: string }) {
   async function act(action: Action, item_ids?: string[]) {
     if (!detail) return;
     const sig = `${action}:${(item_ids ?? []).join(",")}`;
-    // A failed action retried by the owner reuses its key, so it is applied at most once.
+    // The server records the key only after an action succeeds. So a retry after an outcome
+    // the owner could not see (network error, 5xx, lost response) reuses the key and is applied
+    // at most once. The key is dropped on success and on a definitive 4xx refusal (nothing was
+    // applied, and the next attempt is a new decision).
     if (!keys.current.has(sig)) keys.current.set(sig, crypto.randomUUID());
     setBusy(action);
     setProblem(null);
@@ -103,7 +112,7 @@ export function EvaluationProgress({ runId }: { runId: string }) {
       setCancelling(null);
       void fetchRun();
     } catch (e) {
-      keys.current.delete(sig);
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500) keys.current.delete(sig);
       setProblem(problemFrom(e, `${action[0].toUpperCase()}${action.slice(1)}`));
       setCancelling(null);
       if (e instanceof ApiError && (e.status === 409 || e.status === 404)) void fetchRun();

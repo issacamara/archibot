@@ -58,7 +58,7 @@ describe("AC-1 setup: question selection, model choices, start", () => {
     await user.click(screen.getByLabelText("Select all 4 questions"));
     expect(screen.getByText("0 of 4 questions selected")).toBeInTheDocument();
     const btn = screen.getByRole("button", { name: "Run 0 questions" });
-    expect(btn).toHaveAttribute("aria-disabled", "true");
+    expect(btn).toBeDisabled();
     await user.click(btn);
     expect(calls.some((c) => c.method === "POST")).toBe(false);
     await user.click(screen.getByLabelText(/Select all in Definitions/));
@@ -217,6 +217,116 @@ describe("AC-1 and AC-2 progress", () => {
     const posts = calls.filter((c) => c.method === "POST");
     expect(posts.map((p) => p.body)).toEqual([{ action: "pause" }, { action: "resume" }]);
     expect(posts[0].headers["Idempotency-Key"]).not.toBe(posts[1].headers["Idempotency-Key"]);
+  });
+
+  describe("idempotency key of a progress action", () => {
+    const keyed = (outcome: () => [number, unknown?, Record<string, string>?] | Error) => {
+      const user = mount("/evaluations/run-1", {
+        [`GET ${runUrl}`]: getRun(() => detail(run(), THREE)),
+        [`POST ${runUrl}/actions`]: () => {
+          const o = outcome();
+          if (o instanceof Error) throw o;
+          return o;
+        },
+      });
+      const keys = () =>
+        calls.filter((c) => c.method === "POST").map((c) => c.headers["Idempotency-Key"]);
+      return { user, keys };
+    };
+    const pause = (user: ReturnType<typeof userEvent.setup>) =>
+      screen.findByRole("button", { name: "Pause" }).then((b) => user.click(b));
+
+    test.each([
+      ["a network error", () => new TypeError("network")],
+      ["a 500", () => err(500, "internal", "boom")],
+      ["a 503", () => err(503, "busy", "busy")],
+    ])("%s keeps the key for the retry", async (_n, fail) => {
+      let n = 0;
+      const { user, keys } = keyed(() => (n++ === 0 ? fail() : [202, run({ state: "paused" })]));
+      await pause(user);
+      await screen.findByRole("alert");
+      await user.click(screen.getByRole("button", { name: "Pause" }));
+      await waitFor(() => expect(keys()).toHaveLength(2));
+      expect(keys()[1]).toBe(keys()[0]);
+    });
+
+    test("a definitive 4xx refusal drops the key, so the retry gets a new one", async () => {
+      let n = 0;
+      const { user, keys } = keyed(() =>
+        n++ === 0 ? err(409, "validation", "not now") : [202, run({ state: "paused" })],
+      );
+      await pause(user);
+      await screen.findByRole("alert");
+      await user.click(screen.getByRole("button", { name: "Pause" }));
+      await waitFor(() => expect(keys()).toHaveLength(2));
+      expect(keys()[1]).not.toBe(keys()[0]);
+    });
+
+    test("after a success the next action gets a new key", async () => {
+      let state: "running" | "paused" = "running";
+      const user = mount("/evaluations/run-1", {
+        [`GET ${runUrl}`]: getRun(() => detail(run({ state }), THREE)),
+        [`POST ${runUrl}/actions`]: () => {
+          state = state === "running" ? "paused" : "running";
+          return [202, run({ state })];
+        },
+      });
+      await pause(user);
+      await user.click(await screen.findByRole("button", { name: "Resume" }));
+      const k = calls.filter((c) => c.method === "POST").map((c) => c.headers["Idempotency-Key"]);
+      expect(k).toHaveLength(2);
+      expect(k[1]).not.toBe(k[0]);
+    });
+  });
+
+  test("no polling while the tab is hidden; it refreshes when visible again", async () => {
+    let hidden = true;
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() =>
+      hidden ? "hidden" : "visible",
+    );
+    mount("/evaluations/run-1", { [`GET ${runUrl}`]: getRun(() => detail(run(), THREE)) });
+    await screen.findByRole("heading", { name: "Status: Running" });
+    const n = calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(10000));
+    expect(calls.length).toBe(n);
+    hidden = false;
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() => expect(calls.length).toBe(n + 1));
+    await act(() => vi.advanceTimersByTimeAsync(3100));
+    expect(calls.length).toBeGreaterThan(n + 1);
+  });
+
+  test("an older slow poll response cannot overwrite a newer one", async () => {
+    let n = 0;
+    let release!: () => void;
+    const slow = new Promise<void>((r) => (release = r));
+    window.history.pushState(null, "", "/evaluations/run-1");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        const mine = n++;
+        if (mine === 1) await slow; // the second request answers last, with stale data
+        const done = mine === 1 ? 1 : 2;
+        return new Response(
+          JSON.stringify(detail(run({ completed: done, pending: 3 - done }), THREE)),
+          {
+            status: 200,
+          },
+        );
+      }),
+    );
+    render(<App />);
+    await screen.findByText(/2 of 3 questions complete/);
+    await act(() => vi.advanceTimersByTimeAsync(3100)); // poll 2 starts and hangs
+    await act(() => vi.advanceTimersByTimeAsync(3100)); // poll 3 returns the newer data
+    await screen.findByText(/2 of 3 questions complete/);
+    release();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByText(/2 of 3 questions complete/)).toBeInTheDocument();
   });
 
   test("cancel asks first; Keep running does nothing; confirming cancels", async () => {

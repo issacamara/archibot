@@ -137,6 +137,45 @@ def test_authentication_runs_before_body_validation():
     assert r.status_code == 422
 
 
+def test_a_slow_stage_does_not_block_the_event_loop():
+    import asyncio
+    import time
+
+    import httpx
+
+    class SlowEngine:
+        def handle_stage(self, *a):
+            time.sleep(1.0)
+            return "ack"
+
+    app = create_app(SlowEngine(), lambda t: t == "queue-token")
+
+    async def go():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://w") as c:
+            slow = asyncio.create_task(c.post(STAGE_PATH, json=BODY, headers=GOOD))
+            await asyncio.sleep(0.2)  # the stage is now running
+            t0 = time.monotonic()
+            r = await c.get("/health")
+            health_s = time.monotonic() - t0
+            assert r.status_code == 200
+            assert not slow.done()
+            assert (await slow).status_code == 204
+            return health_s
+
+    assert asyncio.run(go()) < 0.5
+
+
+def test_a_verifier_transport_error_fails_closed_never_500():
+    def boom(token):
+        raise OSError("transport down")
+
+    c = TestClient(create_app(verify=boom), raise_server_exceptions=False)
+    for path in (STAGE_PATH, RECONCILE_PATH):
+        r = c.post(path, json=BODY, headers=GOOD)
+        assert r.status_code == 503
+
+
 @pytest.mark.parametrize("path", [STAGE_PATH, RECONCILE_PATH])
 def test_the_token_is_checked_before_the_engine_is_built(path, monkeypatch):
     built = []

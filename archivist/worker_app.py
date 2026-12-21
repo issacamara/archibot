@@ -182,7 +182,12 @@ def create_app(
         except RuntimeError:
             # unconfigured worker: it cannot verify anyone, so nobody is authenticated
             raise Denied(401) from None
-        if not verify_token(token):
+        try:
+            ok = verify_token(token)
+        except Exception as e:  # e.g. a Google transport error: fail closed, retryable
+            log.error("verify_error type=%s", type(e).__name__)
+            raise Denied(503) from None
+        if not ok:
             raise Denied(403)
         return get_engine()
 
@@ -211,8 +216,10 @@ def create_app(
         except ValidationError:
             return JSONResponse({"error": "validation"}, status_code=422)
         try:
-            outcome = eng.handle_stage(
-                task.run_id, task.item_id, task.stage, task.revision
+            # blocking engine work runs off the event loop, so /health and other
+            # requests stay responsive during a long stage
+            outcome = await run_in_threadpool(
+                eng.handle_stage, task.run_id, task.item_id, task.stage, task.revision
             )
         except Exception as e:  # never printed beyond its type
             log.error("stage_error type=%s", type(e).__name__)

@@ -147,15 +147,20 @@ def create_app(
     holder: dict = {"engine": engine, "verify": verify}
     lock = threading.Lock()
 
-    def parts() -> tuple[Engine, Callable[[str], bool]]:
+    def verifier() -> Callable[[str], bool]:
         with lock:
-            if holder["engine"] is None or holder["verify"] is None:
+            if holder["verify"] is None:
                 s = settings or WorkerSettings.from_env()
-                holder["engine"] = holder["engine"] or build_engine(s)
-                holder["verify"] = holder["verify"] or google_oidc_verifier(
+                holder["verify"] = google_oidc_verifier(
                     s.audience, s.tasks_service_account
                 )
-            return holder["engine"], holder["verify"]
+            return holder["verify"]
+
+    def get_engine() -> Engine:
+        with lock:
+            if holder["engine"] is None:
+                holder["engine"] = build_engine(settings or WorkerSettings.from_env())
+            return holder["engine"]
 
     app = FastAPI(
         title="Archibot evaluation worker",
@@ -165,13 +170,15 @@ def create_app(
     )
 
     def authenticate(request: Request) -> Engine:
-        eng, check = parts()
+        # the token is verified before any engine or client is built: an unauthenticated
+        # or wrong caller gets 401/403 even when the worker is misconfigured or has no
+        # credentials, and never triggers a build
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
         if scheme.lower() != "bearer" or not token:
             raise Denied(401)
-        if not check(token):
+        if not verifier()(token):
             raise Denied(403)
-        return eng
+        return get_engine()
 
     @app.exception_handler(Denied)
     async def _denied(_: Request, exc: Denied):

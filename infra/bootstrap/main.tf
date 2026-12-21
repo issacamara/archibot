@@ -23,7 +23,7 @@ locals {
   # grants it on the runtime and ingest service accounts it creates (resource level).
   deployer_roles = [
     "roles/artifactregistry.admin",
-    "roles/cloudtasks.admin",
+    "roles/cloudtasks.queueAdmin",
     "roles/datastore.owner",
     "roles/iap.admin",
     "roles/iam.serviceAccountAdmin",

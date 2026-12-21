@@ -90,12 +90,18 @@ def test_queue_matches_the_client_contract():
 
 def test_worker_is_private_with_one_oidc_invoker_and_no_public_member():
     assert 'ingress             = "INGRESS_TRAFFIC_INTERNAL_ONLY"' in WORKER
-    assert (
-        "iap_enabled"
-        not in WORKER.split('resource "google_cloud_run_v2_service" "worker"')[1].split(
-            "\nresource "
-        )[0]
+    block = WORKER.split('resource "google_cloud_run_v2_service" "worker"')[1].split(
+        "\nresource "
+    )[0]
+    # IAP on Cloud Run is the BETA launch stage plus iap_enabled on the service; the
+    # API service has both (positive control), the worker neither, and worker.tf
+    # declares no IAP resource or IAP agent
+    assert re.search(r"iap_enabled\s*=\s*true", MAIN)
+    code = "\n".join(
+        line for line in WORKER.splitlines() if not line.lstrip().startswith("#")
     )
+    assert not re.search(r"iap", code, re.IGNORECASE)
+    assert "launch_stage" not in block
     assert "min_instance_count = 0" in WORKER
     invokers = re.findall(
         r'resource "google_cloud_run_v2_service_iam_member" "(\w+)"', WORKER
@@ -125,3 +131,10 @@ def test_heartbeat_alert_watches_the_reconcile_path():
     assert "condition_absent" in WORKER
     assert engine.RECONCILE_EVERY_S == 300  # alert threshold (20 min) is four slots
     assert default("heartbeat_stale_minutes") * 60 >= 3 * engine.RECONCILE_EVERY_S
+
+
+def test_ci_worker_rejection_check_accepts_only_denied_statuses():
+    ci = (INFRA.parent.parent / ".github/workflows/ci.yml").read_text()
+    step = ci.split("Worker image check")[1].split("\n  security:")[0]
+    assert "401|403|404" in step
+    assert "-ge 400" not in step

@@ -103,6 +103,41 @@ def test_the_app_starts_without_configuration_and_fails_closed():
     assert r.status_code in (422, 500)
 
 
+BODY = {"run_id": "r", "item_id": "Q01", "stage": "answer", "revision": 1}
+
+
+@pytest.mark.parametrize("path", [STAGE_PATH, RECONCILE_PATH])
+def test_unconfigured_worker_answers_401_without_a_token_never_500(path):
+    """CI's rejected-call check relies on this: no token is 401 even with no
+    configuration or credentials, not a crash."""
+    c = TestClient(create_app(), raise_server_exceptions=False)
+    for headers in ({}, {"authorization": "Basic abc"}, {"authorization": "Bearer "}):
+        assert c.post(path, json=BODY, headers=headers).status_code == 401
+
+
+@pytest.mark.parametrize("path", [STAGE_PATH, RECONCILE_PATH])
+def test_the_token_is_checked_before_the_engine_is_built(path, monkeypatch):
+    built = []
+    monkeypatch.setattr(
+        "archivist.worker_app.build_engine", lambda s: built.append(s) or None
+    )
+    settings = WorkerSettings(
+        owner="o@example.com",
+        audience="https://w",
+        tasks_service_account="t@p.iam.gserviceaccount.com",
+        project="p",
+        location="l",
+        queue="q",
+        bucket="b",
+    )
+    app = create_app(verify=lambda t: t == "queue-token", settings=settings)
+    c = TestClient(app, raise_server_exceptions=False)
+    assert c.post(path, json=BODY).status_code == 401
+    wrong = {"authorization": "Bearer other-principal"}
+    assert c.post(path, json=BODY, headers=wrong).status_code == 403
+    assert built == []
+
+
 def test_oidc_verifier_requires_the_queue_service_account(monkeypatch):
     from google.oauth2 import id_token
 
@@ -186,6 +221,15 @@ def test_cloud_tasks_request_carries_oidc_name_schedule_and_payload():
         "audience": "https://worker.run.app",
     }
     assert json.loads(base64.b64decode(http["body"])) == {"run_id": "r"}
+
+
+def test_dispatch_deadline_sits_between_the_cloud_run_timeout_and_the_lease():
+    from archivist import engine
+
+    s = Session()
+    queue(s).enqueue("n", STAGE_PATH, {})
+    deadline = int(s.posts[0][1]["task"]["dispatchDeadline"].rstrip("s"))
+    assert 540 < deadline < engine.LEASE_TTL_S
 
 
 def test_cloud_tasks_treats_an_existing_name_as_created_and_raises_otherwise():

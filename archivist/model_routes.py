@@ -15,6 +15,7 @@ from archivist.catalog import (
     Snapshot,
 )
 from archivist.evaluation import QuestionBank
+from archivist.evaluation_routes import MAX_IF_MATCH_DIGITS
 from archivist.preferences import (
     FirestorePreferenceStore,
     Preferences,
@@ -25,6 +26,22 @@ from archivist.preferences import (
 )
 
 log = logging.getLogger(__name__)
+
+
+def parse_if_match(header: str) -> int:
+    """The settings version from a quoted If-Match; ApiError 422 when it is malformed,
+    non-ASCII (str.isdigit() accepts Arabic-Indic digits) or longer than the bound."""
+    digits = header.strip('"')
+    if (
+        not header.startswith('"')
+        or not digits.isascii()
+        or not digits.isdigit()
+        or len(digits) > MAX_IF_MATCH_DIGITS
+    ):
+        raise ApiError(
+            422, "validation", "If-Match with the settings ETag is required."
+        )
+    return int(digits)
 
 
 def _etag(version: int) -> str:
@@ -107,11 +124,7 @@ def install(
     ) -> Preferences:
         owner = require_owner(request)
         header = request.headers.get("if-match", "").strip()
-        if not header.startswith('"') or not header.strip('"').isdigit():
-            raise ApiError(
-                422, "validation", "If-Match with the settings ETag is required."
-            )
-        expected = int(header.strip('"'))
+        expected = parse_if_match(header)
         problem = validate(body, snapshot(), bank_ids)
         if problem:
             raise ApiError(422, "validation", f"Invalid settings: {problem}")

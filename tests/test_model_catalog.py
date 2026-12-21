@@ -296,16 +296,35 @@ def test_settings_default_then_versioned_update():
 
 
 @pytest.mark.parametrize(
-    "etag", ['"' + "9" * 5000 + '"', '"' + "9" * 19 + '"', '"\u0661\u0662"', '"\u00b2"']
+    "etag",
+    [
+        '"' + "9" * 5000 + '"',
+        '"' + "9" * 19 + '"',
+    ],
 )
 def test_settings_rejects_oversized_or_non_ascii_if_match(etag):
     client, _ = make_client()
     r = client.put(
         "/api/settings",
         json=valid_body(),
-        headers=HEADERS | {"If-Match": etag.encode()},
+        headers=HEADERS | {"If-Match": etag.encode("latin-1")},
     )
     assert r.status_code == 422 and r.json()["error"] == "validation"
+
+
+@pytest.mark.parametrize(
+    "header", ['"\u0661\u0662\u0663"', '"\u06f1"', '"\u00b2"', '"\uff11"']
+)
+def test_parse_if_match_rejects_non_ascii_digits(header):
+    # str.isdigit() accepts these and int() converts most of them, so only the
+    # isascii() check rejects them
+    from archivist.api import ApiError
+    from archivist.model_routes import parse_if_match
+
+    with pytest.raises(ApiError) as e:
+        parse_if_match(header)
+    assert e.value.status == 422
+    assert parse_if_match('"12"') == 12
 
 
 @pytest.mark.parametrize(

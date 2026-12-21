@@ -286,6 +286,9 @@ def create_app(
     catalog=None,
     preference_store=None,
     usage_store: quota.UsageStore | None = None,
+    doc_store=None,
+    task_queue=None,
+    current_index=None,
 ) -> FastAPI:
     """`store` defaults to the CORPUS_BUCKET GCS bucket; the index loads once at
     startup (lifespan, off the event loop) and is never reloaded: a new index takes
@@ -348,6 +351,25 @@ def create_app(
 
     install_model_routes(
         app, bank, catalog, preference_store, os.environ.get("GOOGLE_CLOUD_PROJECT")
+    )
+
+    from archivist.evaluation_routes import install as install_evaluation_routes
+    from archivist.index import current_version
+
+    gcs: dict = {}
+
+    def read_current_index() -> str | None:  # the live pointer, for new runs only
+        if "store" not in gcs:
+            gcs["store"] = make_store()
+        return current_version(gcs["store"])
+
+    install_evaluation_routes(
+        app,
+        bank,
+        doc_store,
+        task_queue,
+        current_index or read_current_index,
+        os.environ.get("GOOGLE_CLOUD_PROJECT"),
     )
 
     @app.get("/health", include_in_schema=False)

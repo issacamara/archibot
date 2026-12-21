@@ -92,6 +92,10 @@ class InvalidInput(RunError):
     pass
 
 
+class IndexUnavailable(StateConflict):
+    """No current index, or it is being replaced; the API reports it as not ready."""
+
+
 class Retrieved(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -128,6 +132,16 @@ class Review(BaseModel):
     version: int = 0
 
 
+MAX_KEY = 200
+
+
+def check_key(key: str | None) -> str:
+    """An Idempotency-Key must be non-blank printable text of at most 200 characters."""
+    if not key or not key.strip() or len(key) > MAX_KEY or not key.isprintable():
+        raise InvalidInput("Idempotency-Key must be 1 to 200 printable characters")
+    return key
+
+
 def owner_key(owner: str) -> str:
     return hashlib.sha256(owner.strip().lower().encode()).hexdigest()
 
@@ -138,6 +152,25 @@ def _iso(t: datetime) -> str:
 
 def _body_hash(body: dict) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+
+
+def _decode_cursor(cursor: str) -> tuple[str, str]:
+    """A cursor is base64 JSON `[created_at, id]`; any other shape is invalid input."""
+    try:
+        value = json.loads(base64.urlsafe_b64decode(cursor.encode("ascii")))
+    except (ValueError, TypeError):
+        raise InvalidInput("invalid cursor") from None
+    if (
+        not isinstance(value, list)
+        or len(value) != 2
+        or not all(isinstance(v, str) for v in value)
+    ):
+        raise InvalidInput("invalid cursor")
+    return value[0], value[1]
+
+
+def _action_key_id(owner_id: str, run_id: str, key: str) -> str:
+    return hashlib.sha256(f"act:{owner_id}:{run_id}:{key}".encode()).hexdigest()
 
 
 def _item_id(run_id: str, question_id: str) -> str:
@@ -172,8 +205,7 @@ class RunService:
 
         `settings` is the owner's current preferences document; it is copied into the
         run, so later edits do not change it."""
-        if not idempotency_key or len(idempotency_key) > 200:
-            raise InvalidInput("Idempotency-Key is required")
+        check_key(idempotency_key)
         if bank_version != self._bank.bank_version:
             raise InvalidInput("bank_version is not the current bank")
         try:
@@ -192,7 +224,7 @@ class RunService:
         for _ in range(3):  # a rotation can race the pin; re-read the current index
             index_version = self._current_index()
             if not index_version:
-                raise StateConflict("no current index")
+                raise IndexUnavailable("no current index")
             try:
                 run_id = self._store.transact(
                     lambda tx, v=index_version: self._start_tx(
@@ -203,7 +235,7 @@ class RunService:
             except index_pins.IndexClaimed:
                 continue
         else:
-            raise StateConflict("the index is being replaced; retry")
+            raise IndexUnavailable("the index is being replaced; retry")
         return self.get(owner, run_id)
 
     def _start_tx(
@@ -214,6 +246,9 @@ class RunService:
         if prior:
             if prior["body_hash"] != body_hash:
                 raise IdempotencyConflict("Idempotency-Key was used with another body")
+            # A replay returns the same run. Once that run was deleted the key is
+            # spent: NotFound, never a second run created behind the owner's back.
+            self._run_doc(tx, owner_id, prior["run_id"])
             return prior["run_id"]
         slot = tx.get(SLOTS, owner_id)
         if slot and slot.get("run_id"):
@@ -311,10 +346,7 @@ class RunService:
         ]
         runs.sort(key=lambda r: (r["created_at"], r["id"]), reverse=True)
         if cursor:
-            try:
-                after = tuple(json.loads(base64.urlsafe_b64decode(cursor)))
-            except (ValueError, TypeError):
-                raise InvalidInput("invalid cursor") from None
+            after = _decode_cursor(cursor)
             runs = [r for r in runs if (r["created_at"], r["id"]) < after]
         page = runs[:limit]
         nxt = None
@@ -328,6 +360,15 @@ class RunService:
         ]
         return {"runs": views, "next_cursor": nxt}
 
+    def detail(self, owner: str, run_id: str) -> tuple[dict, list[dict]]:
+        """The run view and all its items in selection order (one query, not 70)."""
+        view = self.get(owner, run_id)
+        by_id = {
+            i["question_id"]: {k: v for k, v in i.items() if k != "owner"}
+            for i in self._store.find(ITEMS, "run_id", run_id)
+        }
+        return view, [by_id[q] for q in view["question_ids"] if q in by_id]
+
     def get_item(self, owner: str, run_id: str, question_id: str) -> dict:
         owner_id = owner_key(owner)
 
@@ -340,6 +381,71 @@ class RunService:
 
         item = self._store.transact(tx_fn)
         return {k: v for k, v in item.items() if k != "owner"}
+
+    def review_item(
+        self,
+        owner: str,
+        run_id: str,
+        question_id: str,
+        expected_version: int,
+        changes: dict,
+    ) -> dict:
+        """Compare-and-set the owner's review (`verdict` and/or `note`). A stale version
+        is `StaleWrite`. The item's evidence revision is untouched, so a review never
+        fences or is fenced by the worker; both attempts and review are kept."""
+        if not changes or not set(changes) <= {"verdict", "note"}:
+            raise InvalidInput("give a verdict or a note")
+        owner_id = owner_key(owner)
+
+        def tx_fn(tx):
+            self._run_doc(tx, owner_id, run_id)
+            item = tx.get(ITEMS, _item_id(run_id, question_id))
+            if not item:
+                raise NotFound(question_id)
+            current = Review.model_validate(item.get("review") or {})
+            if current.version != expected_version:
+                raise StaleWrite(question_id)
+            try:
+                new = Review.model_validate(
+                    {**current.model_dump(), **changes, "version": current.version + 1}
+                )
+            except ValidationError:
+                raise InvalidInput("invalid review") from None
+            item["review"] = new.model_dump()
+            tx.set(ITEMS, _item_id(run_id, question_id), item)
+            return item["review"]
+
+        return self._store.transact(tx_fn)
+
+    def action_replayed(self, owner: str, run_id: str, key: str, body: dict) -> bool:
+        """True when this Idempotency-Key already applied this exact action to the run
+        (the caller then returns the current run). The same key with another action is
+        `IdempotencyConflict`."""
+        check_key(key)
+        owner_id = owner_key(owner)
+        h = _action_key_id(owner_id, run_id, key)
+
+        def tx_fn(tx):
+            self._run_doc(tx, owner_id, run_id)
+            prior = tx.get(IDEM, h)
+            if not prior:
+                return False
+            if prior["body_hash"] != _body_hash(body):
+                raise IdempotencyConflict(
+                    "Idempotency-Key was used with another action"
+                )
+            return True
+
+        return self._store.transact(tx_fn)
+
+    def remember_action(self, owner: str, run_id: str, key: str, body: dict) -> None:
+        owner_id = owner_key(owner)
+        h = _action_key_id(owner_id, run_id, key)
+        self._store.transact(
+            lambda tx: tx.set(
+                IDEM, h, {"body_hash": _body_hash(body), "run_id": run_id}
+            )
+        )
 
     # -- evidence -------------------------------------------------------------------
 
@@ -447,6 +553,8 @@ class RunService:
             run = self._run_doc(tx, owner_id, run_id)
             if run["state"] not in TERMINAL:
                 raise StateConflict("only terminal runs can be deleted")
+            if run.get("lease"):  # the in-flight lock holds until the response settles
+                raise StateConflict("an outstanding response must settle first")
             index_pins.unpin(tx, run["index_version"], run_id)
             tx.set(
                 RUNS,

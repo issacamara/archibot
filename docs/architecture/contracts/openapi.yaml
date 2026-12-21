@@ -211,6 +211,292 @@ components:
           items: {$ref: '#/components/schemas/Citation'}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
+    EvaluationStart:
+      type: object
+      additionalProperties: false
+      required: [bank_version, question_ids, answer_model, judge_model]
+      properties:
+        bank_version: {type: string, description: Must be the current bank_version of GET /api/evaluation/questions.}
+        question_ids:
+          type: array
+          items: {type: string}
+          description: One to 70 distinct bank IDs, in the order to run. An empty, duplicate or unknown selection is 422.
+        answer_model: {type: string, minLength: 1, maxLength: 200}
+        judge_model: {type: string, minLength: 1, maxLength: 200, description: Must differ from the answer model, including aliases.}
+    RunConfiguration:
+      type: object
+      description: Snapshot of the models and policy the run started with; later settings changes never alter it.
+      required: [answer_model, judge_model, favorites, free_fallbacks, paid_opt_in, settings_version]
+      properties:
+        answer_model: {type: string}
+        judge_model: {type: string}
+        favorites:
+          type: array
+          items: {type: string}
+        free_fallbacks:
+          type: array
+          items: {type: string}
+        paid_opt_in: {type: boolean}
+        settings_version: {type: integer, minimum: 0}
+    Run:
+      type: object
+      required: [id, state, created_at, updated_at, bank_version, index_version, question_ids, configuration, completed, pending, resume_at, error_code]
+      properties:
+        id: {type: string}
+        state:
+          type: string
+          enum: [queued, running, paused, waiting_for_quota_reset, completed, completed_with_errors, cancelled]
+          description: Paused and waiting hold the owner's single active slot; completed_with_errors can reacquire it for an explicit retry; cancelled never restarts.
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        bank_version: {type: string}
+        index_version: {type: string, description: The pinned index every answer in the run uses.}
+        question_ids:
+          type: array
+          items: {type: string}
+        configuration: {$ref: '#/components/schemas/RunConfiguration'}
+        completed: {type: integer, minimum: 0, description: Items whose answer and judging are both saved.}
+        pending: {type: integer, minimum: 0, description: Selected items not complete, including failed and unprocessed ones.}
+        resume_at: {type: [string, 'null'], format: date-time, description: When a waiting run wakes; null otherwise.}
+        error_code: {type: [string, 'null']}
+    RunPage:
+      type: object
+      required: [runs, next_cursor]
+      properties:
+        runs:
+          type: array
+          items: {$ref: '#/components/schemas/Run'}
+        next_cursor: {type: [string, 'null'], description: Opaque; pass it back unchanged. Null on the last page.}
+    ItemSummary:
+      type: object
+      description: One selected item for list and progress views; no response text.
+      required: [question_id, category, stage, status, response_type, actual_model, automated, score, owner_verdict, final_verdict, error_kind, critical_flags]
+      properties:
+        question_id: {type: string}
+        category: {type: string}
+        stage: {type: string, enum: [answer, judge, complete]}
+        status:
+          type: string
+          enum: [pending, complete, failed, unprocessed]
+          description: Execution state, separate from the verdict. failed carries error_kind and waits for an explicit retry; unprocessed was skipped by a cancellation.
+        response_type: {type: [string, 'null'], description: answer, refusal or clarification once an answer is saved.}
+        actual_model: {type: [string, 'null'], description: The model that produced the saved answer.}
+        automated: {type: [string, 'null'], enum: [pass, fail, needs_review, incomplete, null]}
+        score: {type: [number, 'null'], description: Unrounded automated score.}
+        owner_verdict: {type: [string, 'null'], enum: [pass, fail, null]}
+        final_verdict: {type: [string, 'null'], enum: [pass, fail, null], description: The owner's verdict when set, otherwise a decisive automated outcome.}
+        error_kind: {type: [string, 'null']}
+        critical_flags:
+          type: array
+          items: {type: string}
+    Tally:
+      type: object
+      description: Rates are null when their denominator is zero.
+      required: [selected, passes, fails, pending, pass_rate, coverage, average_score, scored]
+      properties:
+        selected: {type: integer, minimum: 0}
+        passes: {type: integer, minimum: 0}
+        fails: {type: integer, minimum: 0}
+        pending: {type: integer, minimum: 0}
+        pass_rate: {type: [number, 'null'], description: passes / (passes + fails)}
+        coverage: {type: [number, 'null'], description: (passes + fails) / selected}
+        average_score: {type: [number, 'null'], description: Mean of numerically scored items, each weighted equally.}
+        scored: {type: integer, minimum: 0}
+    FallbackEvent:
+      type: object
+      required: [item_id, reason, model]
+      properties:
+        item_id: {type: string}
+        reason: {type: string}
+        model: {type: [string, 'null'], description: The model that answered after the fallback.}
+    CriticalFailure:
+      type: object
+      required: [item_id, flags]
+      properties:
+        item_id: {type: string}
+        flags:
+          type: array
+          items: {type: string}
+    UsageTotals:
+      type: object
+      required: [attempts, tokens, cost, cost_unknown_attempts]
+      properties:
+        attempts: {type: integer, minimum: 0, description: Saved answer and judge attempts, including failed ones.}
+        tokens:
+          type: object
+          additionalProperties: {type: number}
+          description: Summed usage counters by name, as reported by providers.
+        cost: {type: number, description: Sum of the known attempt costs in USD.}
+        cost_unknown_attempts: {type: integer, minimum: 0, description: Attempts with no known cost, which the sum excludes.}
+    Report:
+      type: object
+      description: Single-run report per scoring-v2. No cross-run comparison.
+      required: [overall, by_category, by_model, response_types, agreement_rate, agreement_compared, fallback_events, critical_failures, errors, usage]
+      properties:
+        overall: {$ref: '#/components/schemas/Tally'}
+        by_category:
+          type: object
+          additionalProperties: {$ref: '#/components/schemas/Tally'}
+        by_model:
+          type: object
+          additionalProperties: {$ref: '#/components/schemas/Tally'}
+          description: Keyed by the actual answer model; items with no saved answer are under "unknown".
+        response_types:
+          type: object
+          additionalProperties: {type: integer}
+        agreement_rate: {type: [number, 'null'], description: Judge and owner pass/fail agreement over items where both exist.}
+        agreement_compared: {type: integer, minimum: 0}
+        fallback_events:
+          type: array
+          items: {$ref: '#/components/schemas/FallbackEvent'}
+        critical_failures:
+          type: array
+          items: {$ref: '#/components/schemas/CriticalFailure'}
+        errors:
+          type: object
+          additionalProperties: {type: integer}
+          description: Items parked on an execution error, by error kind. Separate from verdicts.
+        usage: {$ref: '#/components/schemas/UsageTotals'}
+    RunDetail:
+      type: object
+      required: [run, items, report]
+      properties:
+        run: {$ref: '#/components/schemas/Run'}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ItemSummary'}
+          description: Every selected item in selection order (up to 70).
+        report: {$ref: '#/components/schemas/Report'}
+    EvaluationAction:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: {type: string, enum: [pause, resume, cancel, retry]}
+        item_ids:
+          type: array
+          minItems: 1
+          maxItems: 70
+          items: {type: string}
+          description: retry only; failed or pending-error items. Omit to retry every such item.
+    Retrieved:
+      type: object
+      required: [passage_id, score]
+      properties:
+        passage_id: {type: string}
+        score: {type: number}
+    Attempt:
+      type: object
+      description: One saved answer or judge attempt. Passages are referenced by id, never copied.
+      required: [stage, requested_model]
+      properties:
+        stage: {type: string, enum: [answer, judge]}
+        response_type: {type: [string, 'null']}
+        text: {type: [string, 'null'], description: Untrusted model output; render as text.}
+        citations:
+          type: array
+          items: {type: string}
+        retrieved:
+          type: array
+          items: {$ref: '#/components/schemas/Retrieved'}
+        index_version: {type: [string, 'null']}
+        requested_model: {type: string}
+        actual_model: {type: [string, 'null']}
+        actual_model_version: {type: [string, 'null']}
+        fallback_reasons:
+          type: array
+          items: {type: string}
+        usage:
+          type: object
+          additionalProperties: {type: number}
+        cost: {type: [number, 'null']}
+        error_kind: {type: [string, 'null'], description: Set on a recorded failure, for example generation_failed, judge_failed, missing_index or uncertain_attempt.}
+        assessment:
+          type: [object, 'null']
+          description: Validated judge output plus the automated result.
+          additionalProperties: true
+    Evidence:
+      type: object
+      description: References to the latest usable answer's saved retrieval; passage text is read from the pinned index, never copied.
+      required: [index_version, citations, retrieved]
+      properties:
+        index_version: {type: [string, 'null']}
+        citations:
+          type: array
+          items: {type: string}
+        retrieved:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    DimensionResult:
+      type: object
+      required: [name, original_weight, adjusted_weight, score, excluded, justification]
+      properties:
+        name: {type: string}
+        original_weight: {type: integer}
+        adjusted_weight: {type: [number, 'null']}
+        score: {type: [number, 'null']}
+        excluded: {type: boolean}
+        justification: {type: [string, 'null']}
+        reason: {type: [string, 'null'], description: Why a criterion is not counted.}
+    ItemScore:
+      type: object
+      description: The application's automated result for one judged item.
+      required: [outcome, score, display_score, dimensions, reasons, critical_flags]
+      properties:
+        outcome: {type: string, enum: [pass, fail, needs_review, incomplete]}
+        score: {type: [number, 'null']}
+        display_score: {type: [number, 'null']}
+        dimensions:
+          type: array
+          items: {$ref: '#/components/schemas/DimensionResult'}
+        reasons:
+          type: array
+          items: {type: string}
+        critical_flags:
+          type: array
+          items: {type: string}
+    Review:
+      type: object
+      description: The owner's review with the machine result it overrides. The ETag is version.
+      required: [verdict, note, version, automated, final_verdict]
+      properties:
+        verdict: {type: [string, 'null'], enum: [pass, fail, null]}
+        note: {type: string, maxLength: 10000}
+        version: {type: integer, minimum: 0}
+        automated: {type: [string, 'null'], enum: [pass, fail, needs_review, incomplete, null]}
+        final_verdict: {type: [string, 'null'], enum: [pass, fail, null]}
+    ReviewUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: Partial. An omitted field is unchanged; verdict null clears the override so the automated outcome applies again.
+      properties:
+        verdict: {type: [string, 'null'], enum: [pass, fail, null]}
+        note: {type: string, maxLength: 10000}
+    EvaluationItem:
+      type: object
+      required: [run_id, question_id, question, stage, status, error_kind, attempts, evidence, automated, review]
+      properties:
+        run_id: {type: string}
+        question_id: {type: string}
+        question: {$ref: '#/components/schemas/EvaluationQuestion'}
+        stage: {type: string, enum: [answer, judge, complete]}
+        status: {type: string, enum: [pending, complete, failed, unprocessed]}
+        error_kind: {type: [string, 'null']}
+        attempts:
+          type: array
+          items: {$ref: '#/components/schemas/Attempt'}
+        evidence:
+          oneOf:
+            - {$ref: '#/components/schemas/Evidence'}
+            - {type: 'null'}
+        automated:
+          oneOf:
+            - {$ref: '#/components/schemas/ItemScore'}
+            - {type: 'null'}
+        review: {$ref: '#/components/schemas/Review'}
   responses:
     BadRequest:
       description: Validation failure
@@ -222,7 +508,13 @@ components:
       description: Identity header missing, principal not in the app's allowed principals, or a cross-origin mutating request (error=forbidden; ADR-004). Applies to every /api path, including unknown ones.
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
     NotFound:
-      description: Entry not found
+      description: Entry, run or item not found, deleted, or another owner's (error=not_found)
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Conflict:
+      description: A state conflict or a reused Idempotency-Key with another request (error=validation)
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Invalid:
+      description: Invalid input (error=validation)
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
 security:
   - iap: []
@@ -363,6 +655,147 @@ paths:
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '422':
           description: Missing If-Match, unknown or incompatible model, paid selection without opt-in, non-free fallback, identical answer and judge, or bad question IDs (error=validation)
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  /api/evaluations:
+    post:
+      summary: Start a run; snapshots settings, the selected questions and the current index
+      description: >-
+        Owner only. Returns 202 with the queued run and a Location header. The same Idempotency-Key and body
+        return the same run; the same key with a changed body is 409. Replaying a key after its run was deleted
+        is 404 (the key is spent; no second run is created). Only one run can be active (409). The first stage is
+        dispatched to the worker queue after the run is saved; a failed send is recovered by reconciliation.
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 200}, description: Printable text, not blank.}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/EvaluationStart'}}}
+      responses:
+        '202':
+          description: Run queued
+          headers:
+            Location: {schema: {type: string}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Run'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422':
+          description: Missing or blank Idempotency-Key, empty, duplicate or unknown question_ids, stale bank_version, or an unavailable, incompatible, paid-without-opt-in or identical answer and judge model (error=validation)
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '503':
+          description: No current index (error=not_ready)
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    get:
+      summary: Run history, newest first
+      parameters:
+        - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+        - {name: cursor, in: query, required: false, schema: {type: string}, description: The previous next_cursor. Any other value is 422.}
+      responses:
+        '200':
+          description: One page of runs; deleted runs and other owners' runs are never listed
+          content: {application/json: {schema: {$ref: '#/components/schemas/RunPage'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Invalid'}
+  /api/evaluations/{run_id}:
+    parameters:
+      - {name: run_id, in: path, required: true, schema: {type: string}}
+    get:
+      summary: Run, per-item progress and the single-run report
+      responses:
+        '200':
+          description: Current run, one summary per selected item and the report
+          content: {application/json: {schema: {$ref: '#/components/schemas/RunDetail'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      summary: Delete a terminal run
+      description: >-
+        Tombstones the run first (access ends and later writes are refused), releases its index pin and purges its
+        items. Active runs are 409, as is a cancelled run whose outstanding response has not settled.
+      responses:
+        '204': {description: Deleted}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/evaluations/{run_id}/items/{item_id}:
+    parameters:
+      - {name: run_id, in: path, required: true, schema: {type: string}}
+      - {name: item_id, in: path, required: true, schema: {type: string}}
+    get:
+      summary: One item with its question snapshot, attempts, evidence references, machine assessment and review
+      responses:
+        '200':
+          description: The item; the ETag is the review version
+          headers:
+            ETag: {schema: {type: string}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/EvaluationItem'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/evaluations/{run_id}/items/{item_id}/review:
+    parameters:
+      - {name: run_id, in: path, required: true, schema: {type: string}}
+      - {name: item_id, in: path, required: true, schema: {type: string}}
+    patch:
+      summary: Save the owner's verdict and note (optimistic)
+      description: >-
+        Requires If-Match with the review ETag. The original attempts and machine assessment are kept; the
+        owner's explicit verdict wins in final_verdict and null clears it. Reviewing is allowed in any state of
+        a run that is not deleted.
+      parameters:
+        - {name: If-Match, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ReviewUpdate'}}}
+      responses:
+        '200':
+          description: Saved with the next review version
+          headers:
+            ETag: {schema: {type: string}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Review'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '412':
+          description: Stale If-Match (error=validation). Reload the item; keep local edits and offer reapply.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '422':
+          description: Missing or malformed If-Match, or neither verdict nor note given (error=validation)
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  /api/evaluations/{run_id}/actions:
+    parameters:
+      - {name: run_id, in: path, required: true, schema: {type: string}}
+    post:
+      summary: Pause, resume, cancel or retry a run
+      description: >-
+        Returns 202 and the run. Pause holds the next stage until an explicit resume; cancel keeps completed and
+        in-flight results and marks unfinished stages unprocessed; retry re-queues only failed stages (judge-only
+        when the answer is saved). A repeated Idempotency-Key with the same action returns the current run without
+        applying it again; the same key with another action is 409.
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 200}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/EvaluationAction'}}}
+      responses:
+        '202':
+          description: Action accepted
+          content: {application/json: {schema: {$ref: '#/components/schemas/Run'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The run's state does not allow the action, no failed stage matches a retry, another run holds the active slot, or the key was used for another action (error=validation)
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '422':
+          description: Missing or blank Idempotency-Key, or an unknown or duplicate item in a retry (error=validation)
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
   /api/entries:
     get:

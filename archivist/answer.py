@@ -197,8 +197,10 @@ def ask(
     tuning: Tuning = Tuning(),
     deadline_s: float = DEADLINE_S,
     clock: Callable[[], float] = time.monotonic,
+    trace: dict | None = None,
 ) -> dict:
-    """AskResult as a dict.
+    """AskResult as a dict. `trace`, when given, receives `retrieved`: the (passage id,
+    score) pairs shown to the model, best first (the evaluation worker saves them).
 
     Raises models.Busy (also past the deadline) and, for a non-safety Rejected (bad
     key, unknown model, rejected schema), that Rejected: the route turns it into a
@@ -221,6 +223,8 @@ def ask(
     ranked = retriever.top_k(vector, tuning.top_k)
     hits = [h for h in ranked if h.score >= tuning.min_score]
     best = ranked[0].score if ranked else 0.0
+    if trace is not None:
+        trace["retrieved"] = [(h.passage.id, h.score) for h in hits]
     if not hits:  # nothing relevant: the model is never called (BR-002)
         log.info("ask status=no_passage model=none best=%.3f above=0", best)
         return _bare("no_passage")

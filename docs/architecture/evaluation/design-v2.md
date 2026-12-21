@@ -29,3 +29,7 @@ Firestore tracks the shared UTC daily allowance of 200 generation and judging ca
 Use fixtures for all seven categories. Verify eligibility and fallback, no self-grading, evidence reconstruction after index rotation, no lost owner edits, no duplicate completed work, quota boundaries and resumption. Test cancellation during generation and judging, automatic saving, missing evidence, manual overrides and score thresholds. Verify worker-only invocation, owner-only data access and deletion of related data. Exercise the new flows from keyboard and mobile layouts.
 
 See the [approved scope and delivery contract](README.md).
+
+## Implementation note: integrated verification
+
+`tests/integration/` (harness plus `test_evaluation_workflow.py`) and `tests/e2e/test_integrated_workflow.py` verify the finished workflow end to end with fixtures (issue #102): the real owner API and the private worker app over one document store, usage store, queue and clock, with a scripted model transport and the Firestore emulator when it is reachable. They add no production code and change no contract, so the .puml sources and Archify visuals are unaffected. [Runbook 10.9](../../operations/runbook-archivist.md) lists what the suite proves, the commands, and the checklist for the properties only a deployed development environment can show (Cloud Tasks reaching the private worker, scale behavior, the heartbeat alert, IAM denials, real quota wake-up and index retention across a re-ingest). The owner runs the live 70-question bank afterward.

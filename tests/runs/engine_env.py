@@ -99,8 +99,9 @@ def _category(prompt):
 
 class Env:
     def __init__(
-        self, ids=("Q01", "Q02", "Q03"), limit=150, cfg=None, answer=None, docs=None
-    ):
+        self, ids=("Q01", "Q02", "Q03"), limit=150, cfg=None, answer=None, docs=None,
+        usage=None,
+    ):  # fmt: skip
         self.t = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
         self.docs = docs if docs is not None else FakeDocStore()
         self.objects = FakeStore(make_index(V1, ["alpha passage", "beta passage"]))
@@ -111,18 +112,19 @@ class Env:
         prefs = defaults(ALL)
         if cfg:
             prefs = prefs.model_copy(update=cfg)
-        self.run = self.svc.start(
+        # ids=None: no run yet (the integrated suite starts runs through the API)
+        self.run = ids and self.svc.start(
             OWNER, "k", BANK.bank_version, list(ids),
             prefs.answer_model, prefs.judge_model, prefs,
         )  # fmt: skip
-        self.rid = self.run["id"]
+        self.rid = self.run["id"] if self.run else None
         self.transport = Router()
         if answer is not None:
             self.transport.answer = answer
         self.client = ModelClient(
             self.transport, "p", "f", "e", now=self.now, rand=lambda: 1.0
         )
-        self.usage = FakeUsageStore()
+        self.usage = usage or FakeUsageStore()
         self.counters = UsageCounters(self.usage, evaluation_limit=limit, now=self.now)
         self.snap = snapshot(DEFAULT_ANSWER_MODEL, JUDGE, FB)
         self.loader = judging.pinned_retriever_loader(self.objects)

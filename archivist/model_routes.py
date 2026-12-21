@@ -2,6 +2,7 @@
 
 import logging
 import threading
+from types import SimpleNamespace
 
 from fastapi import FastAPI, Request, Response
 
@@ -70,6 +71,10 @@ def install(
         if doc is None:
             return defaults([q.id for q in bank.items])
         return Preferences.model_validate(doc)
+
+    app.state.model_policy = SimpleNamespace(
+        snapshot=snapshot, preferences=lambda owner: stored(owner)
+    )
 
     @app.get("/api/models")
     def list_models(request: Request) -> Snapshot:

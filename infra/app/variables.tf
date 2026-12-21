@@ -71,7 +71,7 @@ variable "iap_oauth_client_id" {
 }
 
 variable "ask_daily_limit" {
-  description = "Maximum asks per day (cost and quota guard)."
+  description = "Maximum generation and judge calls per UTC day shared by Ask and the evaluation worker (Firestore counters; evaluation is capped at 150 of 200)."
   type        = number
   default     = 200
 

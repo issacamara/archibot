@@ -26,7 +26,7 @@ end
 == Ask (Scenario) ==
 Owner -> UI : question, mode=scenario
 UI -> API : POST /api/ask
-API -> API : validate, check daily cap
+API -> FS : validate, reserve interactive slot (UTC counter transaction)
 API -> ANS : ask(request)
 ANS -> MOD : embed question (same embedding model as the index)
 ANS -> IDX : top_k

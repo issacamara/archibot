@@ -145,6 +145,14 @@ components:
           properties:
             question: {type: string, maxLength: 1000}
             reply: {type: string, minLength: 1, maxLength: 1000}
+        answer_model:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: >-
+            Owner-only. An available answer-compatible model; a paid model needs paid_opt_in in settings.
+            When it is unavailable, only the owner's free fallbacks are tried, never a paid model.
+            Every attempt, including retries and fallbacks, counts against the shared UTC daily allowance.
     AskResult:
       type: object
       required: [status]
@@ -161,7 +169,12 @@ components:
         model:
           type: string
           enum: [primary, fallback]
-          description: Which free Gemini API model produced the result (ADR-007); evidence only, not answer content
+          description: Which free Gemini API model produced the result (ADR-007); evidence only, not answer content. Omitted when answer_model was requested.
+        requested_model: {type: string, description: Echo of answer_model; present only when answer_model was sent}
+        actual_model: {type: string, description: Model that produced the result; omitted when no model was called}
+        fallback_reason:
+          type: string
+          description: Why requested_model was not used (unknown, retired, incompatible, paid_not_allowed, rate, server, timeout, malformed); omitted when it was used
         citations:
           type: array
           description: At least one for answered_*; empty otherwise; built by the server for either model
@@ -260,8 +273,18 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '422':
+          description: answer_model is unknown, unavailable, incompatible or paid without opt-in, or the backend is not OpenRouter (error=validation)
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '429':
-          description: Daily ask limit reached
+          description: >-
+            Shared UTC daily allowance reached (error=daily_limit). The counters are Firestore
+            transactions shared with the evaluation worker, which is capped at 150 of the 200 calls
+            to reserve 50 for Ask. Resets at 00:00 UTC.
+          headers:
+            Retry-After:
+              description: Seconds until the next UTC midnight
+              schema: {type: integer, minimum: 1}
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '503':
           description: >-

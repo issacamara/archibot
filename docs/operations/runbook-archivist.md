@@ -160,7 +160,7 @@ Complete each item and verify it before the next. The key (item 9) is created la
    # T1 dry run (owner, harmless): a zero expected_commit stops at preflight, before any environment, secret or GCP call
    gh workflow run bootstrap-apply.yml --repo "$GH_REPO" --ref development -f stage=identity-add -f expected_commit=0000000000000000000000000000000000000000
    ```
-   Expect exactly one entry with `state` `active`, the blob `9398e91b4a6224305e4cfc8fb9e031f90e08238b` (the commit the stub was delivered in is recorded on issue #126), and for the T1 run `headBranch` `development`, jobs `preflight` (red on the commit mismatch), `plan` and `apply` (skipped) and no `registration-stub` job. Record the T1 result on issue #126. If the stub is absent, disabled, has another blob, or T1 ran the stub or was rejected, **STOP: create no key**; nothing has been applied, and the owner decides the fallback of ADR-013 Decision 7 (F1 or F2). No key is created until this item passes.
+   Expect exactly one entry with `state` `active`, the blob `9398e91b4a6224305e4cfc8fb9e031f90e08238b` (the commit the stub was delivered in is recorded on issue #126), and for the T1 run `headBranch` `development`, jobs `preflight` (red with `FAIL [run-identity] GITHUB_WORKFLOW_SHA, GITHUB_SHA and expected_commit must be identical`, because the zero `expected_commit` differs from the run's commit), `plan` and `apply` (skipped) and no `registration-stub` job. Record the T1 result on issue #126. If the stub is absent, disabled, has another blob, or T1 ran the stub or was rejected, **STOP: create no key**; nothing has been applied, and the owner decides the fallback of ADR-013 Decision 7 (F1 or F2). No key is created until this item passes.
 7. **GATE: the local dev bootstrap state file must exist before the first dispatch.** Confirm the file from the original apply of section 2 (typically `$HOME/archivist-bootstrap-dev/terraform.tfstate`) and read it without Terraform:
    ```sh
    export STATE_FILE="$HOME/archivist-bootstrap-dev/terraform.tfstate"      # your actual path
@@ -188,7 +188,7 @@ Complete each item and verify it before the next. The key (item 9) is created la
 
 | Job | Environment | What it does |
 | --- | --- | --- |
-| `preflight` | none, no secret | Fails unless `HEAD` equals the `expected_commit` input; runs the static checks and the guard unit tests; prints the tree ID of `infra/bootstrap` and the blob ID of `bootstrap-apply.yml` as audit values. |
+| `preflight` | none, no secret | Fails unless `GITHUB_WORKFLOW_SHA`, `GITHUB_SHA` and the `expected_commit` input are identical 40-character values (a workflow file that is not the one at the approved commit, or another ref, fails here), then unless `HEAD` equals the `expected_commit` input; runs the static checks and the guard unit tests; prints the tree ID of `infra/bootstrap` and the blob ID of `bootstrap-apply.yml` as audit values. |
 | `plan` | `bootstrap-dev` (approval 1) | Fails unless the state object exists, writes `backend_override.tf`, plans with `workflow/dev.vars.json`, runs the stage guard, stores the plan privately under `bootstrap-plans/` in the state bucket and prints the plan SHA-256 and creation time. |
 | `apply` | `bootstrap-dev` (approval 2) | Fetches the plan; fails unless its SHA-256 equals the plan job output and it is at most 24 hours old; re-runs the guard; applies the saved plan; deletes every generation of the stored plan; requires a post-apply `terraform plan -detailed-exitcode` of 0. |
 
@@ -235,7 +235,7 @@ Inputs: `stage` (`identity-add` or `identity-prune`) and `expected_commit` (the 
           && echo "run head equals the recorded SHA" || { echo "STOP: wrong head SHA, do not approve"; false; }; } \
      && gh run watch "$RUN_ID" --repo "$GH_REPO"
    ```
-   Check that `createdAt` is just after your dispatch (residual race: if another dispatch happens in the same seconds the id test can pick it; `createdAt`, the head SHA check and the approval prompt are the guard). If any line prints STOP, do not continue. If the dispatch itself fails with "workflow not found" (404): the stub is not on `main` or is disabled; do not proceed (item 6a). Expected: `preflight` succeeds and prints `commit: HEAD equals expected_commit`; then the run waits at `plan` for approval 1.
+   Check that `createdAt` is just after your dispatch (residual race: if another dispatch happens in the same seconds the id test can pick it; `createdAt`, the head SHA check and the approval prompt are the guard). If any line prints STOP, do not continue. If the dispatch itself fails with "workflow not found" (404): the stub is not on `main` or is disabled; do not proceed (item 6a). Expected: `preflight` succeeds and prints `run identity: GITHUB_WORKFLOW_SHA, GITHUB_SHA and expected_commit equal <SHA>` and `commit: HEAD equals expected_commit`; then the run waits at `plan` for approval 1.
 4. **Approval 1 (`plan`).** Before approving, compare the commit SHA shown on the "Review pending deployments" prompt, and the run's head SHA, with the recorded one, and compare the preflight audit values with GitHub:
    ```sh
    gh run view "$RUN_ID" --repo "$GH_REPO" --json headSha,headBranch,event --jq .   # headSha equals $RECORDED_SHA, branch development

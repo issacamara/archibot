@@ -1029,7 +1029,12 @@ class Checker:
         if set(act) - {"type", "storage_class"} or set(cond) - KNOWN_CONDITION_ATTRS:
             return None
         cond = {
-            k: None if k in ZERO_FLAGS and v == 0 and not cond.get(ZERO_FLAGS[k]) else v
+            k: None
+            if k in ZERO_FLAGS
+            and v == 0
+            and v is not False
+            and not cond.get(ZERO_FLAGS[k])
+            else v
             for k, v in cond.items()
         }
         if any(cond.get(attr) not in EMPTY for attr in FORBIDDEN_CONDITION_ATTRS):

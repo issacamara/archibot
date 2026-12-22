@@ -495,6 +495,16 @@ def test_ac2_prune_cannot_create_a_deployer_role(address):
     denied(plan, "is not allowed", "identity-prune")
 
 
+@pytest.mark.parametrize(
+    "attr", ["age", "days_since_custom_time", "num_newer_versions"]
+)
+def test_ac2_bucket_lifecycle_false_is_not_zero(attr):
+    plan = P.good("identity-add")
+    cond = rc(plan, BUCKET)["change"]["after"]["lifecycle_rule"][0]["condition"][0]
+    cond[attr] = False
+    denied(plan, "lifecycle")
+
+
 def test_ac2_bucket_lifecycle_unknown_condition_cannot_hide_a_value():
     plan = P.good("identity-add")
     change = rc(plan, BUCKET)["change"]

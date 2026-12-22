@@ -151,6 +151,16 @@ Complete each item and verify it before the next. The key (item 9) is created la
      --format="table(bindings.role, bindings.condition.title, bindings.condition.expression)"   # six roles, each with the expiry condition
    ```
    If the first real plan fails for a missing permission, add only the named role and record it on issue #126.
+6a. **Workflow registered on the default branch via the stub on `main`.** GitHub lists and dispatches a `workflow_dispatch` workflow only if its file exists on the default branch (`main`), so until the stub is there `gh workflow run`, `gh run list --workflow bootstrap-apply.yml` and every command of 2.1.3 return "not found" (404) for the `development` copy (ADR-013, design 12.1 and 12.7). This item comes before the state upload (item 7) and the key (item 9), so complete it first. Verify (read only):
+   ```sh
+   # registration: one entry, state active, path on main
+   gh api "repos/$GH_REPO/actions/workflows" --jq '.workflows[] | select(.path==".github/workflows/bootstrap-apply.yml") | {id,name,state}'
+   # the stub on main is the approved blob
+   gh api "repos/$GH_REPO/contents/.github/workflows/bootstrap-apply.yml?ref=main" --jq .sha     # 9398e91b4a6224305e4cfc8fb9e031f90e08238b
+   # T1 dry run (owner, harmless): a zero expected_commit stops at preflight, before any environment, secret or GCP call
+   gh workflow run bootstrap-apply.yml --repo "$GH_REPO" --ref development -f stage=identity-add -f expected_commit=0000000000000000000000000000000000000000
+   ```
+   Expect exactly one entry with `state` `active`, the blob `9398e91b4a6224305e4cfc8fb9e031f90e08238b` (the commit the stub was delivered in is recorded on issue #126), and for the T1 run `headBranch` `development`, jobs `preflight` (red on the commit mismatch), `plan` and `apply` (skipped) and no `registration-stub` job. Record the T1 result on issue #126. If the stub is absent, disabled, has another blob, or T1 ran the stub or was rejected, **STOP: create no key**; nothing has been applied, and the owner decides the fallback of ADR-013 Decision 7 (F1 or F2). No key is created until this item passes.
 7. **GATE: the local dev bootstrap state file must exist before the first dispatch.** Confirm the file from the original apply of section 2 (typically `$HOME/archivist-bootstrap-dev/terraform.tfstate`) and read it without Terraform:
    ```sh
    export STATE_FILE="$HOME/archivist-bootstrap-dev/terraform.tfstate"      # your actual path
@@ -170,16 +180,6 @@ Complete each item and verify it before the next. The key (item 9) is created la
    grep -E '^(project_id|environment|region|budget_amount|budget_currency)' "$HOME/archivist-bootstrap-dev/env/dev.tfvars"
    ```
    `project_id` must equal `$P`, which also fixes the state bucket (`<project_id>-tfstate`). A mismatch with live values shows as an unexpected update and fails the guard. Also decide and record the state bucket **soft delete** setting (design: not set by Terraform): check `gcloud storage buckets describe "gs://$STATE_BUCKET" --format="json(soft_delete_policy)"`. Soft-deleted copies of a stored plan (it holds the billing account ID, no credential) stay for the retention period and are readable by project `storage.admin` holders. Either accept the retention and record that, or ask for a reviewed Terraform change; do not change the bucket with `gcloud`, because the bucket is Terraform-managed and the post-apply drift check must exit 0.
-6a. **Workflow registered on the default branch via the stub on `main`.** GitHub lists and dispatches a `workflow_dispatch` workflow only if its file exists on the default branch (`main`), so until the stub is there `gh workflow run`, `gh run list --workflow bootstrap-apply.yml` and every command of 2.1.3 return "not found" (404) for the `development` copy (ADR-013, design 12.1 and 12.7). Do this before the state upload (item 7) and before the key (item 9). Verify (read only):
-   ```sh
-   # registration: one entry, state active, path on main
-   gh api "repos/$GH_REPO/actions/workflows" --jq '.workflows[] | select(.path==".github/workflows/bootstrap-apply.yml") | {id,name,state}'
-   # the stub on main is the approved blob
-   gh api "repos/$GH_REPO/contents/.github/workflows/bootstrap-apply.yml?ref=main" --jq .sha     # 9398e91b4a6224305e4cfc8fb9e031f90e08238b
-   # T1 dry run (owner, harmless): a zero expected_commit stops at preflight, before any environment, secret or GCP call
-   gh workflow run bootstrap-apply.yml --repo "$GH_REPO" --ref development -f stage=identity-add -f expected_commit=0000000000000000000000000000000000000000
-   ```
-   Expect exactly one entry with `state` `active`, the blob `9398e91b4a6224305e4cfc8fb9e031f90e08238b` (the commit the stub was delivered in is recorded on issue #126), and for the T1 run `headBranch` `development`, jobs `preflight` (red on the commit mismatch), `plan` and `apply` (skipped) and no `registration-stub` job. Record the T1 result on issue #126. If the stub is absent, disabled, has another blob, or T1 ran the stub or was rejected, **STOP: create no key**; nothing has been applied, and the owner decides the fallback of ADR-013 Decision 7 (F1 or F2). No key is created until this item passes.
 9. **Only then, per stage: enable the service account, create the key and the two environment secrets** (2.1.3 step 2).
 
 #### 2.1.2 What the workflow does (read before dispatching)

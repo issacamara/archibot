@@ -97,6 +97,10 @@ KNOWN_CONDITION_ATTRS = (
 )
 EMPTY: tuple[Any, ...] = (None, "", [])
 UNKNOWN = object()
+POOL_ADDRESS = "google_iam_workload_identity_pool.github"
+POOL_NAME = re.compile(
+    r"projects/([0-9]{1,20})/locations/global/workloadIdentityPools/github"
+)
 
 
 class GuardError(Exception):
@@ -509,8 +513,7 @@ class Checker:
         self.check_resource_changes()
         self.check_resource_drift()
         self.check_outputs()
-        if len(self.project_numbers) > 1:
-            self.fail("IAM members use more than one project number")
+        self.check_project_number()
         return self.report
 
     def scan_forbidden_strings(self) -> None:
@@ -532,6 +535,22 @@ class Checker:
                     self.fail("plan references the bootstrap-runner")
                     return
 
+    def check_project_number(self) -> None:
+        """Every IAM member must carry the project number of the pool in this plan."""
+        if len(self.project_numbers) > 1:
+            self.fail("IAM members use more than one project number")
+        pool = None
+        for rc in self.plan["resource_changes"]:
+            if isinstance(rc, dict) and rc.get("address") == POOL_ADDRESS:
+                change = rc.get("change")
+                after = change.get("after") if isinstance(change, dict) else None
+                pool = after.get("name") if isinstance(after, dict) else None
+        match = POOL_NAME.fullmatch(pool) if isinstance(pool, str) else None
+        if match is None:
+            self.fail("pool name is missing or malformed, project number unknown")
+        elif self.project_numbers - {match.group(1)}:
+            self.fail("IAM member project number differs from the pool's")
+
     def check_variables(self) -> None:
         variables = self.plan["variables"]
         if not isinstance(variables, dict):
@@ -549,7 +568,7 @@ class Checker:
             entry = variables.get(name)
             if not isinstance(entry, dict) or "value" not in entry:
                 self.fail("required variable missing", name)
-            elif entry["value"] != value or type(entry["value"]) is not type(value):
+            elif not self.variable_matches(entry["value"], value):
                 self.fail("variable differs from this run", name)
         for name in variables:
             if name not in base["variable_names"]:
@@ -560,6 +579,14 @@ class Checker:
             and legacy.get("value") != base["legacy_repository"]
         ):
             self.fail("variable differs from this run", "github_repository")
+
+    @staticmethod
+    def variable_matches(actual: Any, expected: Any) -> bool:
+        """Exact match. Terraform records a boolean given with -var as the string
+        "true" or "false"; exactly those two strings are accepted for a boolean."""
+        if isinstance(expected, bool):
+            return actual is expected or actual == ("true" if expected else "false")
+        return actual == expected and type(actual) is type(expected)
 
     # -- configuration ----
 
@@ -1088,6 +1115,8 @@ def render(report: Report, spec: Spec, plan: Any) -> str:
         f"- Stage: {code(spec.stage)}",
         f"- Terraform: {code(report.terraform_version or 'unknown')}",
         f"- Resource changes checked: {len(report.rows)}",
+        "- This summary is information, not an approval: the apply job keys on the "
+        "exit code only, and the environment approvals stay with the owner.",
         "",
     ]
     if not report.ok:

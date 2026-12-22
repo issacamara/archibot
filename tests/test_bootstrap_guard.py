@@ -755,7 +755,7 @@ def test_deny_project_mismatch_and_wrong_variables():
         ("environment", "prod"),
         ("github_repository_id", "42"),
         ("github_repository_owner_id", "43"),
-        ("retain_legacy_github_bindings", "true"),
+        ("retain_legacy_github_bindings", "false"),
     ):
         plan = P.good("identity-add")
         plan["variables"][name]["value"] = value
@@ -1306,3 +1306,229 @@ def test_cli_missing_plan_garbage_and_usage_errors(tmp_path):
             check=False,
         )
         assert result.returncode == 2
+
+
+# ---------------------------------------------------------------------------
+# Real Terraform plan shape (QA finding F1)
+# ---------------------------------------------------------------------------
+
+REAL = json.loads(
+    (ROOT / "tests/fixtures/bootstrap_guard/real_plan_shape.json").read_text()
+)
+
+
+def checker(plan, stage="identity-add"):
+    spec = guard.Spec(stage, P.REPO_ID, P.OWNER_ID, GUARD_DIR)
+    return guard.Checker(spec, plan)
+
+
+def test_real_plan_records_the_cli_boolean_as_a_string():
+    assert REAL["variables"]["retain_legacy_github_bindings"]["value"] == "true"
+
+
+@pytest.mark.parametrize(
+    "stage,text", [("identity-add", "true"), ("identity-prune", "false")]
+)
+def test_string_form_of_the_retain_variable_passes(stage, text):
+    plan = P.good(stage)
+    plan["variables"]["retain_legacy_github_bindings"]["value"] = text
+    allowed(plan, stage)
+
+
+@pytest.mark.parametrize(
+    "stage,wrong",
+    [
+        ("identity-add", "false"),
+        ("identity-add", "True"),
+        ("identity-add", " true"),
+        ("identity-add", "true "),
+        ("identity-add", "TRUE"),
+        ("identity-add", "1"),
+        ("identity-add", 1),
+        ("identity-add", None),
+        ("identity-add", ["true"]),
+        ("identity-add", False),
+        ("identity-prune", "true"),
+        ("identity-prune", "False"),
+        ("identity-prune", "0"),
+        ("identity-prune", ""),
+        ("identity-prune", 0),
+        ("identity-prune", True),
+    ],
+)
+def test_other_forms_of_the_retain_variable_fail(stage, wrong):
+    plan = P.good(stage)
+    plan["variables"]["retain_legacy_github_bindings"]["value"] = wrong
+    denied(plan, "variable differs from this run", stage)
+
+
+def test_other_string_variables_stay_exact():
+    plan = P.good("identity-add")
+    plan["variables"]["github_repository_id"]["value"] = int(P.REPO_ID)
+    denied(plan, "variable differs from this run")
+
+
+def test_real_plan_variables_and_configuration_pass():
+    c = checker(REAL)
+    c.plan = REAL
+    c.check_variables()
+    c.check_configuration()
+    assert c.report.violations == []
+
+
+def test_real_plan_variables_fail_for_the_wrong_stage():
+    c = checker(REAL, "identity-prune")
+    c.check_variables()
+    assert any("retain_legacy" in v for v in c.report.violations)
+
+
+def test_real_plan_resource_changes_have_the_expected_shape():
+    plan = dict(REAL)
+    c = checker(plan)
+    c.check_resource_changes()
+    text = "\n".join(c.report.violations)
+    # Creates against an empty state are rightly refused, but never as malformed.
+    assert "action set is not allowed" in text
+    for bad in ("malformed", "unexpected resource change keys", "type, mode"):
+        assert bad not in text
+    assert "address does not match" not in text
+
+
+def test_real_plan_is_refused_as_a_whole():
+    ok, summary = run(REAL)
+    assert not ok
+
+
+# ---------------------------------------------------------------------------
+# Project number, provider 7.x identity, summary wording
+# ---------------------------------------------------------------------------
+
+
+def test_member_project_number_must_equal_the_pool_number():
+    plan = P.good("identity-add")
+    for address in (DEPLOYER_BY_ID, f"{P.GOOGLE_SA_IAM}.planner_wif_by_id"):
+        change = rc(plan, address)["change"]
+        change["after"]["member"] = change["after"]["member"].replace(
+            P.PROJECT_NUMBER, "999999999999"
+        )
+    # Legacy members keep the live number, so the mix is also refused.
+    denied(plan, "more than one project number")
+    plan = P.good("identity-prune")
+    for entry in plan["resource_changes"]:
+        member = entry["change"].get("after") or {}
+        if isinstance(member, dict) and isinstance(member.get("member"), str):
+            member["member"] = member["member"].replace(
+                P.PROJECT_NUMBER, "999999999999"
+            )
+        before = entry["change"].get("before") or {}
+        if isinstance(before.get("member"), str):
+            before["member"] = before["member"].replace(
+                P.PROJECT_NUMBER, "999999999999"
+            )
+    denied(plan, "differs from the pool", "identity-prune")
+
+
+def test_pool_name_missing_or_foreign_fails():
+    plan = P.good("identity-add")
+    pool = rc(plan, "google_iam_workload_identity_pool.github")["change"]
+    pool["after"]["name"] = "projects/1/locations/eu/workloadIdentityPools/x"
+    pool["before"]["name"] = pool["after"]["name"]
+    denied(plan, "pool name is missing or malformed")
+
+
+@pytest.mark.parametrize("key", ["after_identity", "before_identity"])
+def test_provider_7x_identity_keys_fail_closed(key):
+    plan = P.good("identity-add")
+    rc(plan, ROLE)["change"][key] = {"id": "x"}
+    denied(plan, "change object has unexpected shape")
+
+
+def test_summary_is_not_an_approval():
+    summary = allowed(P.good("identity-add"))
+    assert "not an approval" in summary
+    assert "approved" not in summary.lower().replace("not an approval", "")
+
+
+# ---------------------------------------------------------------------------
+# Remaining bindings between baseline.json and main.tf (QA finding N1)
+# ---------------------------------------------------------------------------
+
+
+def tf_block(kind, name):
+    start = MAIN_TF.index(f'{kind} "{name}"')
+    return MAIN_TF[start : MAIN_TF.index("\n}\n", start)]
+
+
+def test_bound_lifecycle_rule_values():
+    block = tf_block("resource", 'google_storage_bucket" "state')
+    assert block.count("age            = 1") == 1
+    assert 'with_state     = "LIVE"' in block
+    assert block.count("days_since_noncurrent_time = 30") == 1
+    assert block.count("days_since_noncurrent_time = 1\n") == 1
+    assert "prevent_destroy = true" in block
+    assert "force_destroy               = false" in block
+    baseline = json.loads((GUARD_DIR / "baseline.json").read_text())
+    rules = baseline["bucket_lifecycle_rules"]
+    assert [
+        (r["age"], r["days_since_noncurrent_time"], r["with_state"]) for r in rules
+    ] == [
+        (None, 30, "ANY"),
+        (1, None, "LIVE"),
+        (None, 1, "ANY"),
+    ]
+
+
+def test_bound_mapping_values_roles_and_members():
+    spec = guard.Spec("identity-add", "7", "8", GUARD_DIR)
+    mapping = dict(
+        re.findall(
+            r'"([a-z.]+[a-z_]*)"\s*=\s*(".*?[^\\]"|"assertion\.sub")',
+            MAIN_TF.split("attribute_mapping")[1].split("attribute_condition")[0],
+        )
+    )
+    expected = {k: json.loads(json.dumps(v)) for k, v in spec.mapping.items()}
+    for key, raw in mapping.items():
+        assert key in expected
+        assert raw.strip('"').replace('\\"', '"') == expected[key]
+    baseline = json.loads((GUARD_DIR / "baseline.json").read_text())
+    by_address = {e["address"]: e for e in baseline["resources"]}
+    for name, role in (
+        ("state_deployer", "roles/storage.objectAdmin"),
+        ("state_planner", "roles/storage.objectViewer"),
+    ):
+        assert f'role   = "{role}"' in tf_block(
+            "resource", f'google_storage_bucket_iam_member" "{name}'
+        )
+        assert (
+            by_address[f"google_storage_bucket_iam_member.{name}"]["iam"]["role"]
+            == role
+        )
+    assert 'role    = "roles/viewer"' in tf_block(
+        "resource", 'google_project_iam_member" "planner_viewer'
+    )
+    assert (
+        by_address["google_project_iam_member.planner_viewer"]["iam"]["role"]
+        == "roles/viewer"
+    )
+    for name, tail in (
+        (
+            "deployer_wif_by_id",
+            "attribute.repository_id_ref/${var.github_repository_id}/${local.deploy_ref}",
+        ),
+        ("planner_wif_by_id", "attribute.repository_id/${var.github_repository_id}"),
+        (
+            "deployer_wif",
+            "attribute.repository_ref/${var.github_repository}/${local.deploy_ref}",
+        ),
+        ("planner_wif", "attribute.repository/${var.github_repository}"),
+    ):
+        block = tf_block("resource", f'google_service_account_iam_member" "{name}')
+        assert tail in block
+        assert 'role               = "roles/iam.workloadIdentityUser"' in block
+    assert (
+        'default     = "issacamara/archivist"'
+        in (ROOT / "infra/bootstrap/variables.tf").read_text()
+    )
+    assert baseline["legacy_repository"] == "issacamara/archivist"
+    assert 'dev = "development", prod = "main"' in MAIN_TF
+    assert baseline["deploy_ref"] == "refs/heads/development"

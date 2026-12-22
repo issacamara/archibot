@@ -10,7 +10,7 @@
 - Owner decision relayed in chat: option B, a minimal registration stub on `main` so that dispatching with `--ref development` runs the `development` copy.
 - Design: `docs/architecture/bootstrap-apply-design.md` section 12. Visual source: `docs/architecture/sequence-bootstrap-apply.puml`.
 
-### Two documents are numbered ADR-012 (finding M1)
+### Two documents are numbered ADR-012, bootstrap and evaluation (finding M1)
 
 `docs/architecture/adr/ADR-012-bootstrap-apply-from-github-actions.md` (the bootstrap ADR) and `docs/architecture/evaluation/ADR-012-evaluation-runs.md` (the evaluation ADR) share a number. The highest number in the repository on every branch is 12 (checked on all remote branches: no ADR-013 exists), so this decision takes **ADR-013** and adds no third ambiguity. Rule from now on: a document that means either ADR-012 cites it by its full path, never by the bare number. The two files are not renamed: both are approved and merged, and a rename would break the exact-head approval trail and every existing link. Orchestration lists the remaining bare `ADR-012` mentions in a small issue (design section 12.12, issue 1).
 

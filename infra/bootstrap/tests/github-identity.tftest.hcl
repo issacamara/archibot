@@ -1,15 +1,19 @@
+# Needs Terraform 1.11 or newer: `override_during = plan` in mock_provider overrides is not supported earlier.
 mock_provider "google" {
   override_resource {
-    target = google_iam_workload_identity_pool.github
-    values = { name = "projects/123/locations/global/workloadIdentityPools/github" }
+    override_during = plan
+    target          = google_iam_workload_identity_pool.github
+    values          = { name = "projects/123/locations/global/workloadIdentityPools/github" }
   }
   override_resource {
-    target = google_service_account.deployer
-    values = { name = "projects/test-project/serviceAccounts/deployer@test-project.iam.gserviceaccount.com" }
+    override_during = plan
+    target          = google_service_account.deployer
+    values          = { name = "projects/test-project/serviceAccounts/deployer@test-project.iam.gserviceaccount.com" }
   }
   override_resource {
-    target = google_service_account.planner
-    values = { name = "projects/test-project/serviceAccounts/planner@test-project.iam.gserviceaccount.com" }
+    override_during = plan
+    target          = google_service_account.planner
+    values          = { name = "projects/test-project/serviceAccounts/planner@test-project.iam.gserviceaccount.com" }
   }
 }
 
@@ -22,7 +26,7 @@ variables {
 }
 
 run "retain_existing_development_grants_during_cutover" {
-  command = apply
+  command = plan
 
   variables {
     retain_legacy_github_bindings = true
@@ -53,7 +57,7 @@ run "retain_existing_development_grants_during_cutover" {
 }
 
 run "production_uses_only_stable_grants_by_default" {
-  command = apply
+  command = plan
 
   variables {
     project_id  = "prod-archibot"

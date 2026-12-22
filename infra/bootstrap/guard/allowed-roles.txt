@@ -1,0 +1,21 @@
+# Roles an IAM resource of infra/bootstrap may carry (bootstrap-apply-design.md 4.4).
+# One role per line. {project_id} is replaced by the pinned project of baseline.json.
+# The guard fails on any role not listed here, whatever the stage specification says.
+roles/artifactregistry.admin
+roles/cloudtasks.queueAdmin
+roles/datastore.owner
+roles/iap.admin
+roles/iam.serviceAccountAdmin
+roles/logging.configWriter
+roles/monitoring.alertPolicyEditor
+roles/monitoring.notificationChannelEditor
+roles/resourcemanager.projectIamAdmin
+roles/run.admin
+roles/secretmanager.admin
+roles/serviceusage.serviceUsageAdmin
+roles/storage.admin
+roles/viewer
+roles/iam.workloadIdentityUser
+roles/storage.objectAdmin
+roles/storage.objectViewer
+projects/{project_id}/roles/archivistPlannerExtra

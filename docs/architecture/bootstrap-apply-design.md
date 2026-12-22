@@ -2,10 +2,11 @@
 
 ## Identity and status
 
-- Decision record: [ADR-012](adr/ADR-012-bootstrap-apply-from-github-actions.md). Issue #126, PR #127. Amends ADR-005 (bootstrap apply path only).
+- Decision record: [ADR-012 (bootstrap)](adr/ADR-012-bootstrap-apply-from-github-actions.md). Issue #126, PR #127. Amends ADR-005 (bootstrap apply path only). Amended by [ADR-013](adr/ADR-013-bootstrap-apply-registration-stub-on-main.md) (issue #151): the workflow must be registered on the default branch; see section 12. Wherever this document says ADR-012 it means the bootstrap one (`docs/architecture/adr/ADR-012-bootstrap-apply-from-github-actions.md`), not `docs/architecture/evaluation/ADR-012-evaluation-runs.md`.
 - Revision 4, addressing QA findings F1 to F11 (revision 2), N1 to N9 (revision 3) and M1 to M6 (revision 4). Base: `origin/development` at `b74064f6f6af5d96f40412c7290f361eb170a143`. The current head SHA is in the PR. Inputs: README "Bootstrap infrastructure", `infra/bootstrap`, `verify-deployer-identity.yml`, ADR-005, ADR-011.
 - Visual: [sequence-bootstrap-apply.puml](sequence-bootstrap-apply.puml). Archify is not installed: no `.archify.*` outputs. Known gap, does not block approval.
 - Skills used: `factory-threat-modeling` (project `.claude/skills`, factory revision `a0b00b49b3438a60741c8563c424a0982c2e6a67` per `.factory.json`) for section 8. No Terraform or CI skill exists in the catalog.
+- Revision 5 (issue #151, combined QA finding H1 of PR #150): adds section 12 and the corrections in sections 4.1, 6, 8 and 10. Sections 1 to 11 are otherwise unchanged from the approved revision 4.
 - Design only. No credential, apply, IAM change, ruleset, workflow or Terraform code is part of this phase.
 
 ## 1. Scope
@@ -86,6 +87,7 @@ Owner actions; the agents do not create them.
 - `on: workflow_dispatch` only. Inputs: `stage` (choice `identity-add`, `identity-prune`) and `expected_commit` (the 40 character merge commit recorded on issue #126, compared by `preflight`, 4.2). No `environment` input (dev only). No `pull_request`, `pull_request_target`, `push`, `schedule` or `workflow_run`.
 - Top-level `permissions: {}`; jobs add only `contents: read`. No `id-token`.
 - Each job fails unless `github.ref == 'refs/heads/development'` and `github.triggering_actor == 'issacamara'` (not only `github.actor`, which stays the original actor on a re-run); the environment deployment branch rule enforces the ref a second time.
+- Correction (ADR-013, section 12.10): these guards are a property of the `development` copy of the file. They do not stop a user with write access from dispatching another ref and running that ref's own file; the environment deployment branch policy (`development` only) and the ruleset are the primary controls against that. The workflow must also be registered on the default branch (section 12) before it can be dispatched at all.
 - `concurrency: group bootstrap-dev`, `cancel-in-progress: false`.
 - Actions pinned to full SHAs with version comments (`checkout` with `persist-credentials: false`, `google-github-actions/auth`, `hashicorp/setup-terraform` with a pinned Terraform version and `terraform_wrapper: false`). `timeout-minutes` on every job. Terraform runs with `-input=false -no-color`.
 - Inputs reach `run` steps only through `env:`. The billing account ID reaches Terraform as `TF_VAR_billing_account_id` through `env:` (never `-var=`, never interpolated in `run`).
@@ -151,7 +153,8 @@ Run after each stage, and a baseline before. Evidence goes on issue #126.
 | Plan review | Guard table matches the stage's expected set; plan SHA-256 equals the one checked in apply. |
 | Post-apply drift | `terraform plan -detailed-exitcode` exits 0 in the apply job. |
 | Provider state | Live provider shows the exact ID-based condition; after `identity-prune`, no slug mappings (`gcloud iam workload-identity-pools providers describe`, non-secret fields). |
-| Verify deployer identity | Dispatch with `dev` on `development` after each stage; require an executed, successful auth job. |
+| Verify deployer identity | Dispatch with `dev` on `development` after each stage; require an executed, successful auth job. `verify-deployer-identity.yml` is also unregistered (404) until it is on `main`; unless the owner extends the stub (section 12.11, Q1), use the documented fallback: the authentication step of a normal `Deploy dev` run. |
+| Registration and dry run | Section 12.6: `bootstrap-apply.yml` listed by `gh api .../actions/workflows`, the stub blob on `main` equals the approved blob, and a dry-run dispatch with `--ref development` and a zero `expected_commit` runs the `development` copy (jobs `preflight`, `plan`, `apply`) and stops at `preflight`. |
 | Deploy dev auth | A `Deploy dev` run reaches a green `google-github-actions/auth` step. |
 | Planner and deployer paths | A same-repository PR touching `infra/**` gets a successful `plan-dev`; Deploy dev still reads and writes `app/` state. |
 | queueAdmin sufficiency | The deployer holds `roles/cloudtasks.queueAdmin` after `identity-add`; a real dev `Deploy dev` plan and apply of `infra/app` creates and reads the Cloud Tasks queue and IAM without permission errors, with exit 0 drift. A missing permission is named and handled as a change request. |
@@ -191,12 +194,16 @@ Qualitative impact and likelihood for a single-owner project.
 | BT10 | Concurrent runs or stale lock corrupt state | Medium | Low | Concurrency group, GCS lock, versioned state, saved plan | Manual lock release |
 | BT11 | Key or workflow left after the cutover | High | Medium | Conditioned grants expire in 24 hours, disabled SA, decommission checklist with key listing, workflow removal PR | Depends on the owner |
 | BT12 | State bucket removed or emptied | High | Low | `prevent_destroy`, protected addresses, versioning, local backup | None material |
+| BT13 | Registration stub on `main` is edited into a real workflow or used as an alternate entry point | High | Low | Stub has no secret, environment, permission or input use and always fails; any edit is a change to `main` (protection, exact-head production decision, blob ID pinned in the approval and re-checked by runbook precondition and QA); disabling the workflow is the kill switch | Depends on `main` protection (`enforce_admins` false today) |
+| BT14 | A user with write access dispatches another ref and runs that ref's copy of `bootstrap-apply.yml` | High | Low | Not new (a pushed branch with a `push` trigger already runs). The secret exists only in environment `bootstrap-dev`, whose deployment branch policy allows only `development`; merges to `development` go through the ruleset and the merge decision; no repository-level secret holds the key | Environment policy and ruleset must be in place (owner preconditions 1 and 4) |
+| BT15 | Push of the stub to `main` starts `deploy-prod` and applies prod Terraform | High | Low | G1 to G3 (section 12.5): owner checks the `PROD_*` variables and `prod` reviewers, squash merge (no `HEAD^2`, fails at step 2 before any GCP step), `[skip ci]` in the merge message; precedent run 50550941137 was a green `SKIPPED` | Variables and environment settings unreadable by agents; owner confirms |
+| BT16 | A run of the wrong copy (stub or another ref) is taken for the real run | Medium | Low | Stub always fails; the runbook checks `head_branch`, `head_sha` equals the recorded SHA, jobs `preflight`/`plan`/`apply`, and the approval prompt's commit SHA; run lookup filters `--branch development` | None material |
 
 ## 9. Test strategy and acceptance
 
 | Criterion | Evidence |
 | --- | --- |
-| AC-1 ADR, design, visual, Terraform and GitHub resources | This PR: ADR-012, this document, the `.puml`. Archify visual gap recorded. |
+| AC-1 ADR, design, visual, Terraform and GitHub resources | This PR: ADR-012 (bootstrap), this document, the `.puml`. Archify visual gap recorded. |
 | AC-2 Owner approval | Decision comment by `issacamara` naming the full head SHA; `check_gate.py` confirms. |
 | Implementation (later issues) | Guard unit tests with fixture plan JSON (expected plans per stage; forbidden delete; forbidden role; custom role permission added; condition weakened; new key resource; bucket update outside expected; empty state); `terraform fmt`, `validate`, `tflint`, `trivy config`, `terraform test`; actionlint; a test that the workflow has only `workflow_dispatch`, top-level `permissions: {}`, SHA-pinned actions, no `${{ }}` in `run`, `triggering_actor` checks and no other workflow references `bootstrap-dev`. The first real plan is the integration test and is approved by the owner. |
 
@@ -208,6 +215,7 @@ The coordinator applied these defaults pending the owner's answer. Each is an ow
 - D2: "prevent self-review" off on `bootstrap-dev`. Accepted risk: the sole reviewer approves their own dispatch. Mitigated by the pre-approval hash job, the `development` ruleset and CODEOWNERS.
 - D3: key lifetime enforced by IAM condition expiry on the runner's grants and a service account disabled between stages, not by process alone.
 - D4: the workflow is removed after the cutover.
+- D5 (ADR-013, owner option B): an inert registration stub of the workflow is delivered to `main` by a separately approved production-promotion-class PR (section 12) and removed at decommission with the real workflow. Open questions for the owner: section 12.11.
 
 Residual accepted risks the owner accepts with the decision at the gate:
 
@@ -230,3 +238,152 @@ Still open:
 
 The cutover itself (key creation and dispatches) is an owner-approved operation after those issues merge and the section 2.4 preconditions are met.
 5. Separate later issue (not part of the cutover): state access narrowing, replacing the deployer's project-level `roles/storage.admin` with bucket-scoped roles, with an effective-access negative test for the deployer and planner.
+
+## 12. Default-branch registration of the workflow (ADR-013, issue #151)
+
+Decision record: [ADR-013](adr/ADR-013-bootstrap-apply-registration-stub-on-main.md) (the evidence table, mitigation, failure handling and security re-assessment are there; this section is the implementable contract). Source finding: combined QA H1 on PR #150. Owner decision: option B.
+
+### 12.1 Requirement
+
+`workflow_dispatch` workflows are registered from the default branch (`main`). Until `.github/workflows/bootstrap-apply.yml` exists on `main`, `gh workflow run bootstrap-apply.yml`, `gh run list --workflow bootstrap-apply.yml` and the REST calls on `/actions/workflows/bootstrap-apply.yml` return 404 (`verify-deployer-identity.yml` is in exactly that state today). A dispatch with `--ref development` runs the file at `development`; the file on `main` only registers the workflow. That last statement is the documented behaviour and is verified by the tests in 12.6 before the owner relies on it.
+
+### 12.2 The stub (exact content, blob ID `9398e91b4a6224305e4cfc8fb9e031f90e08238b`)
+
+Properties: same `name`, same single trigger `workflow_dispatch`, same inputs (names, types, options, descriptions) as the real workflow; `permissions: {}` at both levels; one job, one step, no `uses`, no checkout, no environment, no secret, no `${{ }}` expression at all (nothing to inject into); the step always exits 1. No `concurrency` group (it must never queue behind or cancel a real run). It does not need the actor or ref guards: whatever the ref or actor, a run does nothing and ends red. A succeeding no-op was rejected because a green run on `main` is ambiguous; this design also stays safe if `--ref main` is dispatched.
+
+```yaml
+# Registration stub (ADR-013, docs/architecture/adr/ADR-013-bootstrap-apply-registration-stub-on-main.md).
+# This file exists on the default branch only so that GitHub registers the Bootstrap apply workflow for
+# workflow_dispatch. The real workflow is the copy on development: dispatch it with --ref development.
+# The stub cannot do anything: no secrets, no environment, no permissions, no checkout, no input is used,
+# and its only job always fails, so a run of this file (for example --ref main) is never mistaken for success.
+# Keep name, trigger and inputs identical to the copy on development. Change this file only through a
+# separately approved pull request into main (ADR-013).
+name: Bootstrap apply
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Bootstrap stage to plan and apply
+        required: true
+        type: choice
+        options:
+          - identity-add
+          - identity-prune
+      expected_commit:
+        description: Approved implementation merge commit recorded on issue 126 (40 lowercase hex characters)
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  registration-stub:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Refuse to run
+        run: |
+          echo "::error::This is the registration stub on main and it never does anything. Dispatch the real workflow with --ref development."
+          exit 1
+```
+
+The stub text is the contract. QA compares it byte for byte with the file in the delivery PR (`git hash-object .github/workflows/bootstrap-apply.yml` must print the blob ID above) and runs `actionlint` and `python scripts/check_bootstrap_workflows.py <tree>` on it (all pass on this text, run locally by the architect: actionlint 1.7.12, actionlint 1.7.7 (`actionlint-py==1.7.7.23`; this is the version `main`'s `repository-checks` pins, so the stub must pass the older linter too) and the repository check).
+
+### 12.3 What the stub does and does not change
+
+Dispatch of the stub (any ref or actor): one job, red, no effect. Dispatch of `--ref development`: the real jobs `preflight`, `plan`, `apply` and their guards, environment, approvals and secrets are exactly as in sections 4 to 7. The stub adds no secret, environment, permission or trigger. Nothing in sections 2 to 7 changes except the registration precondition (12.8) and the corrections listed in 12.10.
+
+### 12.4 Delivery to `main`
+
+One Implementation issue (12.12, issue 4) builds one PR from `main`:
+
+- Worktree from the current `origin/main` tip (detached), branch `issue/<n>` pushed temporarily, PR **base `main`**. It must not contain development content, must not edit `deploy-prod.yml` or any other file and adds exactly one file: `git diff --name-status origin/main...HEAD` prints only `A .github/workflows/bootstrap-apply.yml`. Never merge `development` or `epic/*` into this branch.
+- Use the repository PR template. The PR is production-promotion class: it carries the stub blob ID, the G1 results (12.5), the verification plan (12.6) and the rollback (ADR-013).
+- QA recommends, then the owner records an exact-head decision with gate `production` (`python scripts/check_gate.py <pr> --gate production --approver issacamara`); a stale head needs a new decision.
+- The PR is merged by the owner, or by the coordinator acting on the owner's recorded exact-head decision (AGENTS.md). `main` requires 1 approving review that the sole author cannot give and `enforce_admins` is false: any administrator bypass or repository setting change is the **owner's own act** after answering Q3; no agent bypasses branch protection or changes the setting.
+- Merge method: **squash**, never a merge commit and never rebase, with the skip marker in the squash commit message only. The exact commands (`gh pr merge <N> --squash --match-head-commit <sha> --subject "... [skip ci]" --body "[skip ci]"`, and the REST equivalent `gh api -X PUT repos/issacamara/archibot/pulls/<N>/merge -f merge_method=squash -f commit_title=... -f commit_message='[skip ci]' -f sha=<head>` because `gh pr` uses GraphQL, which agent sessions cannot reach) are in ADR-013, mitigation G2. The owner must not use the UI's remembered merge method. This is the one explicit exception to the README rule that production PRs use a merge commit (the stub PR is not a promotion and has no `HEAD^2` on purpose; the README says so).
+
+### 12.5 What a stub-only push to `main` triggers, and the mitigation
+
+Evidence and the full table are in ADR-013. In short: a push to `main` starts `deploy-prod` (job `deploy`, environment `prod`) and `repository-checks`. Run 50550941137 (the #77 push) shows the unconfigured case is a green `SKIPPED`. With a merge commit the `HEAD^2` guard of `scripts/deploy_prod.py` would pass for a main-based stub branch and, if the prod variables were set and `PROD_SECRETS_READY` were not `true`, the job would plan and apply `infra/app` to prod. With squash the guard fails at step 2, before any GCP step. Gates:
+
+- G1 owner check before approval, all scopes that can reach the `deploy` job: repository variables (`gh variable list --repo issacamara/archibot`), the `prod` environment's variables (`gh variable list --repo issacamara/archibot --env prod` or `gh api repos/issacamara/archibot/environments/prod/variables`), `prod` secret names for completeness (`gh secret list --repo issacamara/archibot --env prod`; deploy-prod reads none) and its protection (`gh api repos/issacamara/archibot/environments/prod --jq '{protection_rules, deployment_branch_policy}'`). The repository belongs to a user account, so organization variables do not apply. Agents cannot read any of these (HTTP 403 from the proxy); the owner records the result on issue #151. Pass (stricter than the run condition, which also needs `DEV_GCP_PROJECT_ID` per `REQUIRED_VARS` in `scripts/deploy_prod.py`, normally set for the dev deploy): none of the four `PROD_*` variables exists at either scope, or `prod` has a required reviewer and the owner relies on rejecting the run (Q2). Exact state in which a merge commit would plan and apply prod Terraform: merge commit, all five variables of `REQUIRED_VARS` (the four `PROD_*` variables and `DEV_GCP_PROJECT_ID`) non-empty, and `PROD_SECRETS_READY` not `true` or the IAP client ID empty. The stub PR is never merged with a merge commit.
+- G2 squash merge with the explicit command of ADR-013, never a merge commit.
+- G3 `[skip ci]` in the squash commit message only (not in the PR head).
+- G4 optional: `gh workflow disable deploy-prod.yml` just before the merge and `gh workflow enable deploy-prod.yml` after verification (owner action; re-enable and `gh workflow list --all` confirmation recorded on #151; a forgotten re-enable also disables the hotfix path).
+
+After the merge: `gh run list --repo issacamara/archibot --workflow deploy-prod.yml --branch main --limit 3` shows either no run for the squash SHA or one red run that stopped at "Resolve development commit (HEAD^2)". A waiting run is rejected, never approved.
+
+### 12.6 Verification of registration and of the dispatched copy
+
+T0 (scratch repository, **mandatory** before the stub PR is delivered; Q6 is decided as mandatory pending the owner's confirmation) must show, on a scratch default branch whose stub arrived by a `[skip ci]` squash: (i) the workflow is registered and dispatchable without any run; (ii) with an input defined only in the ref's copy, which copy runs and whether the API accepts that input (and the reverse), which settles the input rule of 12.9; (iii) a ref-copy run's own `github.sha` and `github.workflow_sha`. T1 (this repository, harmless dry run with a zero `expected_commit` that stops at `preflight`, before any environment, secret or GCP call), T2 (every real dispatch) and T3 (drift test) are defined in ADR-013, section "Verification", where T0 is specified step by step. Agents never dispatch. If T0 or T1 shows the stub ran or the inputs were rejected, nothing has been applied and the owner chooses fallback F1 or F2 (ADR-013, Decision 7).
+
+### 12.7 Dispatch and run lookup that work after registration
+
+```sh
+export GH_REPO=issacamara/archibot
+# registration: one entry, state active, path on main, and the approved stub blob
+gh api "repos/$GH_REPO/actions/workflows" --jq '.workflows[] | select(.path==".github/workflows/bootstrap-apply.yml") | {id,name,state}'
+gh api "repos/$GH_REPO/contents/.github/workflows/bootstrap-apply.yml?ref=main" --jq .sha     # 9398e91b4a6224305e4cfc8fb9e031f90e08238b
+# idle check (all refs, stub runs included)
+for S in in_progress queued waiting; do gh run list --repo "$GH_REPO" --workflow bootstrap-apply.yml --status "$S"; done
+# newest real run id: always filter by branch, so a stub run on main is never picked
+gh run list --repo "$GH_REPO" --workflow bootstrap-apply.yml --branch development --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // 0'
+# dispatch
+gh workflow run bootstrap-apply.yml --repo "$GH_REPO" --ref development -f stage="$STAGE" -f expected_commit="$RECORDED_SHA"
+# identity of the run: branch development, head SHA equals the recorded SHA, jobs preflight/plan/apply (no registration-stub)
+gh run view "$RUN_ID" --repo "$GH_REPO" --json headBranch,headSha,jobs --jq '{headBranch,headSha,jobs:[.jobs[].name]}'
+```
+
+Preconditions the runbook adds before the first dispatch: workflow listed and `active`, stub blob on `main` equals the approved blob (the commit the stub was delivered in is recorded on issue #126), T1 passed.
+
+### 12.8 Exact runbook changes (issue #137, `docs/operations/runbook-archivist.md` section 2.1)
+
+1. 2.1 "Sources": add ADR-013 by full path and `docs/architecture/bootstrap-apply-design.md` section 12; say that `bootstrap-apply.yml` on `development` is the workflow that runs and the copy on `main` is an inert stub.
+2. 2.1.1: new precondition, placed before the state upload and before item 9 (the key): "Workflow registered on the default branch via the stub on `main`", with the three read-only commands of 12.7 (registration listing, stub blob equals the approved blob, T1 dry run result recorded on issue #126), and the rule that no key is created until it passes.
+3. 2.1.1 item 3 (freeze): state that the stub is a change to `main` and does not move the freeze SHA; and that the main-to-development sync (12.9) must be completed before the SHA is recorded or after decommission, never during the freeze.
+4. 2.1.3 steps 1 and 3 (and the same `gh run list` loops in 2.1.4 and the cancel step): keep `gh run list --workflow bootstrap-apply.yml --status <S>` for the idle check; for the newest-run lookup (`PREV_ID`, `wait_new_run`) add `--branch development`; after `gh run view`, also require `headBranch` `development` and that the job names are `preflight`, `plan`, `apply`.
+5. 2.1.3 step 3 failure text: add "workflow not found (404): the stub is not on `main` or is disabled; do not proceed".
+6. 2.1.5 verification table: the `verify-deployer-identity.yml` row states it is unregistered until the owner extends the stub (12.11 Q1) and gives the `Deploy dev` authentication step as the documented fallback; the new "Registration and dry run" row of section 6.
+7. 2.1.6 decommission: add the stub (12.9): disable or remove it with the real workflow; record when it leaves `main`.
+8. Source table at the end of the runbook: replace "`bootstrap-apply.yml` on `epic/128` at 10f9232" by the merged commit on `development` and add the stub blob ID (finding L4).
+
+### 12.9 Real promotion, conflicts, ordering and decommission
+
+- The real file and the stub are the same path with the same name, trigger and input definitions; the real file is a superset (jobs, concurrency, guards). Input names, types and options must stay equal between them (T3); a change of the real inputs requires the stub PR first **unless T0 (ii) records that the API validates inputs only against the dispatched ref's copy**. T0 settles this before delivery; the rule is the strict one until then.
+- `main` and `development` have diverged: `main` has exactly three commits that `development` lacks (`f95b33e` "Document the sole project approver", `fd21a2a` "Rename archivist to archibot" and `47ce265` the merge of #77; the rename causes the conflicts), and `git merge-tree --write-tree origin/main origin/development` reports 33 conflicts on 2026-12-22. `deploy-prod` also requires `HEAD^{tree}` equal to `HEAD^2^{tree}`. The standard post-promotion sync (operating guide: sync main back into development) is therefore needed before the first promotion regardless of this decision (Q4: who owns it). The stub adds one add/add on `.github/workflows/bootstrap-apply.yml`, resolved by keeping the `development` file; nothing else is special.
+- Ordering: epic PR #150 into `development` first; then the main-to-development sync (resolves the stub and the rename); then record the freeze SHA; the stub can be delivered to `main` at any time before the first dispatch (it does not depend on #150; T1 does). The sync must never overlap the freeze.
+- Decommission (#139, extended): (1) the PR into `development` removes the real workflow, `workflow/` and `guard/` as designed; (2) the stub leaves `main` with the next approved promotion: in the sync PR the merge deletes the stub file in `development`'s side, so the promotion then removes it from `main` and the tree check passes; if no promotion is planned soon, a main-based removal PR with the same gating (12.4, G1 to G3) removes it; until then it is inert and disclosed; (3) the owner may disable the workflow (`gh workflow disable`) as the immediate switch-off.
+- If the real workflow is ever promoted to `main` before decommission, it replaces the stub by the ordinary promotion merge; no special handling beyond the sync.
+
+### 12.10 Security re-assessment (threat model additions BT13 to BT16 in section 8)
+
+Registration changes which file is *named* by the dispatch API, not which file *runs*: the file at the dispatched ref runs. Claims re-checked: (a) the actor and ref guards in the real file protect the real copy only; another ref's copy is never constrained by them; (b) the environment `bootstrap-dev` allows only `development`, so another ref's copy cannot obtain `BOOTSTRAP_SA_KEY` (verified by owner precondition 4 and runbook 2.1.1); (c) merges to `development` are controlled by the ruleset, the exact-head decision and CODEOWNERS, as before; (d) a write-access user could already run arbitrary workflow code from a branch with a `push` trigger, so the stub creates no capability; (e) the stub cannot be a bypass: no secret, environment, permission or input use, always red. ADR-012 (bootstrap) item 1 is read with (a) and (b). Not relied on: `github.workflow_sha` semantics (not readable here); the runbook checks the run's `headSha`. Optional hardening (Q5): preflight asserts `GITHUB_WORKFLOW_SHA` equals `GITHUB_SHA` and `expected_commit`.
+
+### 12.11 Open questions for the owner (unanswered ones keep the architecture gate open)
+
+- Q1: Include a second stub for `verify-deployer-identity.yml` (same mechanism, same PR)? Recommendation: no; use the documented fallback (a normal `Deploy dev` authentication step, which is a real dev deploy: Terraform plan and apply, image build and traffic shift, so it needs its own owner authorisation) and keep the stub PR to one file. If yes, the stub keeps the same `environment` choice input and always fails, and its prod verification stays unavailable until promotion.
+- Q2: Are the four `PROD_*` variables (`PROD_GCP_WIF_PROVIDER`, `PROD_GCP_DEPLOYER_SA`, `PROD_GCP_PROJECT_ID`, `PROD_OWNER_EMAIL`; the fifth required variable, `DEV_GCP_PROJECT_ID`, is normally set) unset at both scopes (repository and environment `prod`), and does `prod` have a required reviewer? (G1; agents cannot read them.) If the variables are set and `prod` has no reviewer, how do you want the stub delivered?
+- Q3: `main` requires 1 approving review, which the sole author cannot give, and `enforce_admins` is false. How should the stub PR be merged (administrator bypass for this one PR, or a repository setting change)? Agents do not bypass it.
+- Q4: Who owns and when does the main-to-development sync (33 conflicts, rename of #77) happen, given the freeze rule? Recommendation: after PR #150 and before the freeze SHA is recorded, as its own issue.
+- Q5: (T0 (iii) records `github.workflow_sha` first.) Add the optional preflight assertion on `GITHUB_WORKFLOW_SHA` (changes the real workflow and its audit blob, so only before the freeze SHA is recorded)? Recommendation: yes if the sync and M1 sweep are done at the same time, otherwise no.
+- Q6: T0 (scratch-repository test) is decided as **mandatory** before the stub PR is delivered, pending your confirmation; T1 alone is not accepted as proof because a failure would then need a second gated PR into `main`.
+- Q7: Confirm the fallback reading: F1 (full promotion, new ADR) and F2 (local Terraform, ADR-005) if T0 or T1 fails.
+- Q8: This PR targets `epic/128`, so PR #150's head changes and its combined-QA approval, if any, becomes stale. Confirm that #150 is re-QA'd and re-approved at the new head.
+
+### 12.12 Small issues for Orchestration (not created by this phase)
+
+Dependencies: the architecture PR for #151 is approved and merged first. Lane for all: not `lane:fast` (workflow, security and production-class changes are excluded from the fast lane); issues 1 to 3 and 5 to 6 go into `epic/128` before #150 merges; issue 4 goes into `main`.
+
+1. **M1: disambiguate ADR-012 mentions.** Replace bare "ADR-012" with the full path or "ADR-012 (bootstrap)" in: `.github/workflows/bootstrap-apply.yml` header, `infra/bootstrap/guard/README.md`, `guard.py`, `preflight.py`, `infra/bootstrap/main.tf`, `infra/bootstrap/versions.tf`, `infra/bootstrap/tests/state-bucket.tftest.hcl`, `tests/test_infra_bootstrap_state_bucket.py`, `tests/test_bootstrap_apply_workflow.py`; and cite the evaluation ADR by its full path in `infra/app/worker.tf` and `scripts/deploy_worker.py`. README line 62 is done by this PR. ACs: no behaviour change (comments and docstrings only); every remaining `ADR-012` in the repository is either a full path or carries the word bootstrap or evaluation; `pytest` and `actionlint` stay green. Dependency and warning: the files under `infra/bootstrap` and the workflow change the preflight audit tree and blob; do this **before** the freeze SHA is recorded and recompute the audit values in the runbook and on issue #126, or defer the code-comment part to the decommission and do only the docs now (owner chooses; recommended: do it now with issue 5).
+2. **L1: refresh epic #128.** Tick the merged child boxes (#129 to #137) with PR links, add evidence links, correct the shared-files line (`runbook-archivist.md`, not `runbook-archibot.md`), add this decision (#151, ADR-013) and the stub issue as a child, and record the freeze-order rule of 12.9. ACs: checklist matches GitHub state; no stale file names.
+3. **L3 and H1 in the PR #150 body.** List the undisclosed change to `infra/bootstrap/tests/github-identity.tftest.hcl` (`command = apply` to `plan`, `override_during = plan`, Terraform 1.11 or newer) and record the default-branch dispatch precondition with a link to ADR-013. ACs: body lists every changed file group; links resolve. Depends on this PR.
+4. **Stub delivery PR into `main`** (Implementation, production-promotion class, 12.4). ACs: AC-1 the diff is only `A .github/workflows/bootstrap-apply.yml` with blob `9398e91b4a6224305e4cfc8fb9e031f90e08238b`; AC-2 `actionlint` and `scripts/check_bootstrap_workflows.py` pass on it; AC-3 the PR records G1 to G3 (and the G4 choice), the T0 result, the T1 plan and the rollback; AC-4 QA recommendation, then the owner's exact-head production decision confirmed by `check_gate.py --gate production`; AC-5 **T0 passed and recorded** (design 12.6, ADR-013; the T0 owner steps are part of this issue's runbook text, so no separate issue) before the PR goes to the owner's decision; AC-6 G1 (all scopes), G2 (squash command) and G3 recorded, G4 decision recorded; AC-7 after merge the registration listing and the blob check pass and the `deploy-prod` run for the squash SHA is absent or red at step 2, recorded on #151 and #126. Depends on: this PR approved; owner answers to Q2 and Q3. Agents do not dispatch and do not merge.
+5. **Runbook, README and design fixes (#137 follow-up) and L4.** Apply 12.8 exactly; replace the pre-merge SHA `10f9232` in the runbook source table by the merged commit; reword the comment `The 30 day rule above remains for every other prefix` in `infra/bootstrap/main.tf` (line 77; QA named the README, the text is in `main.tf`) to say that it applies to every prefix except `bootstrap-plans/`, which has its own 1 day rules. ACs: every command of 12.7 appears in the runbook where 12.8 says; `check_bootstrap_*` and tests green. Depends on: this PR; issue 1 if both touch `main.tf` (do them in one PR to keep the audit values to a single change).
+6. **T3 drift test.** A test that parses the stub block of this document (section 12.2) and `.github/workflows/bootstrap-apply.yml` and fails if `name`, `on` or `inputs` differ, if the stub has a `uses`, `environment`, `secrets`, `${{`, any other trigger or non-empty `permissions`. ACs: test fails on each mutation, passes on the pair. Depends on: this PR.
+7. **Main-to-development sync** (Q4): reconcile `main` into `development` (33 conflicts, plus the stub add/add resolved to keep the `development` file) before the freeze SHA is recorded. ACs: promotion dry check `git merge-tree` shows no conflicts and `HEAD^{tree}` equals `HEAD^2^{tree}` for a trial merge; the freeze SHA is recorded after it. Depends on: #150 merged and the owner's answer to Q4.
+8. **Decommission update (#139).** Add the stub removal path of 12.9 and `gh workflow disable`. ACs: the checklist lists the stub removal and records when the stub leaves `main`. Depends on: this PR.
+9. **Optional, owner decides (Q5):** preflight assertion `GITHUB_WORKFLOW_SHA` equals `GITHUB_SHA` and `expected_commit`, with guard tests. Depends on: this PR; must precede the freeze SHA.

@@ -1,0 +1,156 @@
+{
+  "spec_version": 1,
+  "stage": "identity-add",
+  "retain_legacy_github_bindings": true,
+  "attribute_mapping": {
+    "google.subject": "assertion.sub",
+    "attribute.repository_id": "assertion.repository_id",
+    "attribute.repository_id_ref": "assertion.repository_id + \"/\" + assertion.ref",
+    "attribute.repository": "assertion.repository",
+    "attribute.repository_ref": "assertion.repository + \"/\" + assertion.ref"
+  },
+  "resources": [
+    {
+      "address": "google_iam_workload_identity_pool_provider.github",
+      "type": "google_iam_workload_identity_pool_provider",
+      "actions": [
+        [
+          "update"
+        ],
+        [
+          "no-op"
+        ]
+      ],
+      "changed_paths": [
+        "/attribute_condition",
+        "/attribute_mapping"
+      ]
+    },
+    {
+      "address": "google_service_account_iam_member.deployer_wif_by_id",
+      "type": "google_service_account_iam_member",
+      "actions": [
+        [
+          "create"
+        ],
+        [
+          "no-op"
+        ]
+      ],
+      "changed_paths": [
+        "/service_account_id",
+        "/role",
+        "/member",
+        "/id",
+        "/etag"
+      ]
+    },
+    {
+      "address": "google_service_account_iam_member.planner_wif_by_id",
+      "type": "google_service_account_iam_member",
+      "actions": [
+        [
+          "create"
+        ],
+        [
+          "no-op"
+        ]
+      ],
+      "changed_paths": [
+        "/service_account_id",
+        "/role",
+        "/member",
+        "/id",
+        "/etag"
+      ]
+    },
+    {
+      "address": "google_service_account_iam_member.deployer_wif[0]",
+      "type": "google_service_account_iam_member",
+      "actions": [
+        [
+          "no-op"
+        ]
+      ],
+      "iam": {
+        "role": "roles/iam.workloadIdentityUser",
+        "member": "principalSet://iam.googleapis.com/projects/{project_number}/locations/global/workloadIdentityPools/github/attribute.repository_ref/{legacy_repository}/{deploy_ref}",
+        "scope": {
+          "attribute": "service_account_id",
+          "value": "projects/{project_id}/serviceAccounts/deployer@{project_id}.iam.gserviceaccount.com"
+        }
+      },
+      "previous_address": "google_service_account_iam_member.deployer_wif"
+    },
+    {
+      "address": "google_service_account_iam_member.planner_wif[0]",
+      "type": "google_service_account_iam_member",
+      "actions": [
+        [
+          "no-op"
+        ]
+      ],
+      "iam": {
+        "role": "roles/iam.workloadIdentityUser",
+        "member": "principalSet://iam.googleapis.com/projects/{project_number}/locations/global/workloadIdentityPools/github/attribute.repository/{legacy_repository}",
+        "scope": {
+          "attribute": "service_account_id",
+          "value": "projects/{project_id}/serviceAccounts/planner@{project_id}.iam.gserviceaccount.com"
+        }
+      },
+      "previous_address": "google_service_account_iam_member.planner_wif"
+    },
+    {
+      "address": "google_project_iam_member.deployer[\"roles/cloudtasks.queueAdmin\"]",
+      "type": "google_project_iam_member",
+      "actions": [
+        [
+          "create"
+        ],
+        [
+          "no-op"
+        ]
+      ],
+      "changed_paths": [
+        "/project",
+        "/role",
+        "/member",
+        "/id",
+        "/etag"
+      ]
+    },
+    {
+      "address": "google_project_iam_custom_role.planner_extra",
+      "type": "google_project_iam_custom_role",
+      "actions": [
+        [
+          "update"
+        ],
+        [
+          "no-op"
+        ]
+      ],
+      "changed_paths": [
+        "/permissions"
+      ],
+      "permissions_may_add": [
+        "cloudtasks.queues.getIamPolicy"
+      ]
+    },
+    {
+      "address": "google_storage_bucket.state",
+      "type": "google_storage_bucket",
+      "actions": [
+        [
+          "update"
+        ],
+        [
+          "no-op"
+        ]
+      ],
+      "changed_paths": [
+        "/lifecycle_rule"
+      ]
+    }
+  ]
+}

@@ -18,7 +18,7 @@ The [28 decisions](architecture-interview.md) govern the [design](design-v2.md),
 
 ## Boundaries and data
 
-[ADR-012](ADR-012-evaluation-runs.md) · [API and task contract](contracts.md) · [Component source](component-evaluation.puml) · [Interactive diagram](component-evaluation.archify.html) · [Archify receipt](component-evaluation.archify.finalize-summary.json) · [Data model](class-evaluation.puml) · [Execution](sequence-evaluation.puml) · [Deployment](deployment-evaluation.puml) · [Worker notes](worker.md)
+[ADR-012 (evaluation)](ADR-012-evaluation-runs.md) · [API and task contract](contracts.md) · [Component source](component-evaluation.puml) · [Interactive diagram](component-evaluation.archify.html) · [Archify receipt](component-evaluation.archify.finalize-summary.json) · [Data model](class-evaluation.puml) · [Execution](sequence-evaluation.puml) · [Deployment](deployment-evaluation.puml) · [Worker notes](worker.md)
 
 Keep React/Vite and FastAPI. IAP protects every owner endpoint. Reuse existing identity, origin and body guards. Scope Firestore lookups to the verified owner, never an owner ID supplied by the browser. No direct client database access. Limit task payloads to opaque IDs and revisions. Only the queue invoker can call the private worker. Give its runtime only required datastore, queue enqueue, versioned index read and provider secret access. Redact credentials, prompts, answers, notes and passages from telemetry. Treat all model text as untrusted data, render safely and isolate judge instructions from answer and evidence. Reject unknown citation IDs, malformed scores and unrecognized task stages.
 

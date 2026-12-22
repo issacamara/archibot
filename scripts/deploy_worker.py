@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks for the private evaluation worker rollout (issue #101, ADR-012).
+"""Checks for the private evaluation worker rollout (issue #101, evaluation ADR docs/architecture/evaluation/ADR-012-evaluation-runs.md).
 
 Used by the `worker` job of .github/workflows/deploy-dev.yml and deploy-prod.yml and unit-tested in
 tests/test_deploy_worker.py. Standard library only; reads `gcloud ... --format=json` files or environment variables,

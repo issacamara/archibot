@@ -1,4 +1,4 @@
-# Private evaluation worker, Cloud Tasks queue, IAM and monitoring (issue #101, ADR-012, BR-019, BR-022).
+# Private evaluation worker, Cloud Tasks queue, IAM and monitoring (issue #101, the evaluation ADR docs/architecture/evaluation/ADR-012-evaluation-runs.md, BR-019, BR-022).
 # Worker contract: docs/architecture/evaluation/worker.md. Start command (set by the deploy workflow, see the
 # lifecycle note below): uvicorn --factory archivist.worker_app:create_app.
 

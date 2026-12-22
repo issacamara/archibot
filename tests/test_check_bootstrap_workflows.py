@@ -262,13 +262,86 @@ def test_discovery_finds_workflows_and_actions(tmp_path):
     (tmp_path / "x/y/action.yaml").write_text(
         "runs:\n  using: composite\n  steps: []\n"
     )
-    (tmp_path / "node_modules/z").mkdir(parents=True)
-    (tmp_path / "node_modules/z/action.yml").write_text("bad: [")
+    (tmp_path / ".git/hooks").mkdir(parents=True)
+    (tmp_path / ".git/hooks/action.yml").write_text("bad: [")
     assert cbw.discover(tmp_path) == [
         ".github/workflows/a.yml",
         ".github/workflows/b.yaml",
         "x/y/action.yaml",
     ]
+
+
+def test_discovery_does_not_skip_directories_a_local_uses_can_reach(tmp_path):
+    reachable = ("venv", ".venv", "node_modules", ".terraform", "__pycache__")
+    for name in reachable:
+        (tmp_path / name / "pkg").mkdir(parents=True)
+        (tmp_path / name / "pkg/action.yml").write_text(
+            "runs:\n  using: composite\n  steps: []\n"
+        )
+    assert cbw.discover(tmp_path) == sorted(f"{n}/pkg/action.yml" for n in reachable)
+
+
+def test_composite_action_in_a_skipped_name_directory_is_checked(tmp_path):
+    (tmp_path / ".venv/lib").mkdir(parents=True)
+    (tmp_path / ".venv/lib/action.yml").write_text(
+        "runs:\n  using: composite\n  steps:\n    - run: echo bootstrap-dev\n      shell: bash\n"
+    )
+    files, problems = cbw.check_repo(tmp_path)
+    assert files == [".venv/lib/action.yml"] and problems
+
+
+WHOLE_CONTEXT = (
+    "${{ secrets }}",
+    "${{secrets}}",
+    "${{ toJSON(secrets) }}",
+    "${{ toJSON((secrets)) }}",
+    "${{ tojson( ( secrets ) ) }}",
+    "${{ format('{0}', secrets) }}",
+    "${{ fromJSON(toJSON(secrets)).BOOTSTRAP_SA_KEY }}",
+    "${{ secrets || '' }}",
+    "${{ inputs.x && secrets }}",
+    "${{ SECRETS }}",
+)
+
+
+def test_whole_secrets_context_fails_in_run_with_and_env():
+    for expr in WHOLE_CONTEXT:
+        assert run(wf(extra=f"      - run: echo '{expr}'")), expr
+        assert run(
+            wf(extra=f"      - uses: ./x\n        with:\n          s: {expr}")
+        ), expr
+        assert run(wf(extra=f"      - run: echo\n        env:\n          S: {expr}")), (
+            expr
+        )
+
+
+def test_whole_secrets_context_fails_in_a_bare_if_expression():
+    assert run(wf(extra="      - run: echo\n        if: toJSON(secrets) != ''"))
+    assert run(wf(extra="      - run: echo\n        if: format('{0}', secrets) != ''"))
+
+
+def test_whole_secrets_context_fails_in_the_apply_workflow_and_in_actions():
+    assert run(
+        wf(extra="      - run: echo\n        env:\n          S: ${{ secrets }}"), APPLY
+    )
+    action = "runs:\n  using: composite\n  steps:\n    - run: echo ${{ toJSON(secrets) }}\n      shell: bash\n"
+    assert cbw.check_text(".github/actions/x/action.yml", action)
+
+
+def test_named_secrets_and_lookalikes_do_not_trip_the_whole_context_rule():
+    for expr in (
+        "${{ secrets.GITHUB_TOKEN }}",
+        "${{ secrets['GITHUB_TOKEN'] }}",
+        "${{ github.token }}",
+        "${{ vars.secrets }}",
+        "${{ inputs.secrets }}",
+        "${{ format('{0}', 'secrets') }}",
+        "${{ 'the secrets are safe' }}",
+    ):
+        text = wf(extra=f"      - run: echo hi\n        env:\n          S: {expr}")
+        assert run(text) == [], expr
+    # A key or prose that merely says secrets is not an expression.
+    assert run(wf(extra="      - name: Check secrets\n        run: echo secrets")) == []
 
 
 def test_repo_scan_reports_violation(tmp_path):
@@ -301,3 +374,95 @@ def test_current_repository_passes():
         check=False,
     )
     assert result.returncode == 0
+
+
+def test_scan_expressions_respects_string_literals():
+    f = cbw.scan_expressions
+    assert f("${{ a }}") == ([" a "], True)
+    assert f("x ${{ a }} y ${{ b }} z") == ([" a ", " b "], True)
+    assert f("${{ format('}}{0}', secrets) }}") == (
+        [" format('}}{0}', secrets) "],
+        True,
+    )
+    assert f("${{ 'it''s }} here' }}") == ([" 'it''s }} here' "], True)
+    assert f("no expression") == ([], True)
+    assert f("${{ secrets")[1] is False
+    assert f("${{ 'open }}")[1] is False
+
+
+def test_braces_inside_literals_do_not_hide_whole_secrets_context():
+    for expr in (
+        "${{ format('}}{0}', secrets) }}",
+        "${{ format('}} }}', toJSON(secrets)) }}",
+        "${{ format('it''s }}', secrets) }}",
+        "${{ '}}' && secrets }}",
+        "${{ 'a' }} ${{ format('}}{0}', secrets) }}",
+        "${{ 'x' }}${{ secrets }}",
+        "${{ format('}}', secrets) }} and ${{ 'y' }}",
+    ):
+        assert any(
+            "secrets" in p
+            for p in run(
+                wf(
+                    extra=f"      - run: echo hi\n        env:\n          S: |\n            {expr}"
+                )
+            )
+        ), expr
+
+
+def test_braces_inside_literals_do_not_hide_dynamic_secrets_access():
+    body = "${{ format('}}', secrets[format('{0}', inputs.x)]) }}"
+    assert any(
+        "secrets" in p
+        for p in run(
+            wf(
+                extra=f"      - run: echo hi\n        env:\n          S: |\n            {body}"
+            )
+        )
+    )
+
+
+def test_unterminated_expression_fails_closed():
+    for value in (
+        "${{ secrets.GITHUB_TOKEN",
+        "${{ 'open }}",
+        "x ${{ format('}}', 'a') ",
+    ):
+        text = wf(
+            extra=f"      - run: echo hi\n        env:\n          S: |\n            {value}"
+        )
+        assert any("unterminated" in p for p in run(text)), value
+        assert any("unterminated" in p for p in run(text, APPLY)), value
+
+
+def test_bare_if_with_braces_in_literal_is_scanned():
+    text = wf(extra="      - run: echo\n        if: format('}}{0}', secrets) != ''")
+    assert any("whole-context" in p for p in run(text))
+    text = wf(
+        extra="      - run: echo\n        if: ${{ format('}}{0}', secrets) != '' }}"
+    )
+    assert any("whole-context" in p for p in run(text))
+
+
+def test_no_false_positives_on_named_secrets_and_literals():
+    for value in (
+        "${{ secrets.BOOTSTRAP_SA_KEY }}",
+        "${{ secrets['BOOTSTRAP_SA_KEY'] }}",
+        "${{ format('}}{0}', 'secrets') }}",
+        "${{ format('it''s secrets }}', github.sha) }}",
+        "${{ 'secrets' }} ${{ secrets.GITHUB_TOKEN }}",
+    ):
+        text = wf(
+            extra=f"      - run: echo hi\n        env:\n          S: |\n            {value}"
+        )
+        assert run(text, APPLY) == [
+            p for p in run(text, APPLY) if "only workflow_dispatch" in p
+        ], value
+        assert not [
+            p for p in run(text, APPLY) if "secrets" in p and "BOOTSTRAP" not in p
+        ], value
+
+
+def test_apply_workflow_named_secrets_are_not_flagged():
+    text = (ROOT / APPLY).read_text(encoding="utf-8")
+    assert cbw.check_text(APPLY, text) == []

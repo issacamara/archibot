@@ -12,8 +12,13 @@ from pathlib import Path
 
 import yaml
 
-APPLY_PATHS = {".github/workflows/bootstrap-apply.yml", ".github/workflows/bootstrap-apply.yaml"}
-SKIP_DIRS = {".git", "node_modules", ".terraform", ".venv", "venv", "__pycache__"}
+APPLY_PATHS = {
+    ".github/workflows/bootstrap-apply.yml",
+    ".github/workflows/bootstrap-apply.yaml",
+}
+# Only the git metadata directory is skipped. A local `uses: ./path` may reach an action.yml in any other
+# directory (a virtualenv, node_modules, .terraform, __pycache__), so those are scanned too.
+SKIP_DIRS = {".git"}
 ALLOWED_OPTIONS = {"dev", "prod"}
 
 # The only dynamic environment expression allowed (whitespace inside the braces is tolerated).
@@ -24,7 +29,14 @@ BOOTSTRAP_SECRET = re.compile(
 )
 # Dynamic access to the whole secrets context could reach BOOTSTRAP_* without naming it.
 DYNAMIC_SECRETS = re.compile(
-    r"secrets\s*\[\s*(?!['\"])|tojson\s*\(\s*secrets\s*\)|\bsecrets\s*\.\s*\*", re.IGNORECASE
+    r"secrets\s*\[\s*(?!['\"])|tojson\s*\(\s*secrets\s*\)|\bsecrets\s*\.\s*\*",
+    re.IGNORECASE,
+)
+# Whole-context use of `secrets` inside an expression: `${{ secrets }}`, `toJSON((secrets))`,
+# `format('{0}', secrets)`. Only `secrets.NAME` and `secrets['literal']` name a single secret.
+STRING_LITERAL = re.compile(r"'(?:[^']|'')*'")
+WHOLE_SECRETS = re.compile(
+    r"(?<![\w.\-])secrets\b(?!\s*\.\s*[A-Za-z_]\w*)(?!\s*\[\s*'')", re.IGNORECASE
 )
 
 
@@ -46,8 +58,9 @@ def _construct_mapping(loader, node, deep=False):
     return yaml.SafeLoader.construct_mapping(loader, node, deep)
 
 
-_Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
-
+_Loader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping
+)
 
 
 def _is_apply(path):
@@ -98,6 +111,75 @@ def _walk_strings(node):
         yield node
 
 
+def scan_expressions(text):
+    """Return (bodies, terminated) for every `${{ ... }}` in text.
+
+    A single-quoted string literal (with `''` as an escaped quote) is skipped, so a `}}` inside a literal does
+    not end the expression. An expression that never closes sets terminated False (callers fail closed).
+    """
+    bodies, terminated, pos = [], True, 0
+    while True:
+        start = text.find("${{", pos)
+        if start < 0:
+            return bodies, terminated
+        i = start + 3
+        in_literal = False
+        end = None
+        while i < len(text):
+            ch = text[i]
+            if in_literal:
+                if ch == "'":
+                    if text[i + 1 : i + 2] == "'":
+                        i += 1
+                    else:
+                        in_literal = False
+            elif ch == "'":
+                in_literal = True
+            elif text.startswith("}}", i):
+                end = i
+                break
+            i += 1
+        if end is None:
+            bodies.append(text[start + 3 :])
+            return bodies, False
+        bodies.append(text[start + 3 : end])
+        pos = end + 2
+
+
+def _walk_expressions(node, key=None):
+    """Yield (body, terminated) for each expression: inside `${{ }}` of any string, or a whole `if:` value."""
+    if isinstance(node, dict):
+        for k, value in node.items():
+            yield from _walk_expressions(value, k)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _walk_expressions(item, key)
+    elif isinstance(node, str):
+        bodies, terminated = scan_expressions(node)
+        for body in bodies:
+            yield body, terminated
+        if key == "if" and not bodies:
+            yield node, True
+
+
+def expression_problems(doc):
+    """Return messages for unparsable expressions and whole or dynamic access to the secrets context."""
+    problems = []
+    for body, terminated in _walk_expressions(doc):
+        if not terminated:
+            problems.append("unterminated ${{ expression (failing closed)")
+            continue
+        # Literals are blanked so `secrets` inside a string, and the name in secrets['NAME'], do not matter.
+        blanked = STRING_LITERAL.sub("''", body)
+        if WHOLE_SECRETS.search(blanked):
+            problems.append(
+                "whole-context access to secrets is not allowed (name each secret)"
+            )
+        elif DYNAMIC_SECRETS.search(blanked):
+            problems.append("dynamic access to the secrets context is not allowed")
+    return sorted(set(problems))
+
+
 def _walk_secret_maps(node):
     """Yield keys declared or passed under a `secrets:` mapping."""
     if isinstance(node, dict):
@@ -132,7 +214,9 @@ def _check_environments(path, doc, problems):
             continue
         where = f"{path}: job {job_id}"
         if is_call:
-            problems.append(f"{where}: workflow_call workflow must not declare an environment")
+            problems.append(
+                f"{where}: workflow_call workflow must not declare an environment"
+            )
             continue
         names, problem = _environment_names(job["environment"])
         if problem:
@@ -140,9 +224,13 @@ def _check_environments(path, doc, problems):
             continue
         for name in names:
             if BOOTSTRAP_ENV.search(name) and not _is_apply(path):
-                problems.append(f"{where}: environment {name!r} is reserved for bootstrap-apply.yml")
+                problems.append(
+                    f"{where}: environment {name!r} is reserved for bootstrap-apply.yml"
+                )
             elif "${{" in name or "}}" in name:
-                if INPUT_ENV.fullmatch(name.strip()) and _dispatch_environment_input_ok(doc):
+                if INPUT_ENV.fullmatch(name.strip()) and _dispatch_environment_input_ok(
+                    doc
+                ):
                     continue
                 problems.append(
                     f"{where}: environment {name!r} must be a literal (only ${{{{ inputs.environment }}}} "
@@ -158,7 +246,9 @@ def _check_callers(path, doc, problems):
         if isinstance(job, dict) and "uses" in job:
             secrets = job.get("secrets")
             if isinstance(secrets, str) and secrets.strip().lower() == "inherit":
-                problems.append(f"{path}: job {job_id}: secrets: inherit is not allowed in a caller")
+                problems.append(
+                    f"{path}: job {job_id}: secrets: inherit is not allowed in a caller"
+                )
 
 
 def check_document(path, doc, *, is_action=False):
@@ -170,20 +260,30 @@ def check_document(path, doc, *, is_action=False):
     if not is_action:
         _check_environments(path, doc, problems)
         _check_callers(path, doc, problems)
+    problems.extend(f"{path}: {msg}" for msg in expression_problems(doc))
     if is_apply:
         if triggers(doc) != {"workflow_dispatch"}:
             found = ", ".join(sorted(triggers(doc))) or "none"
-            problems.append(f"{path}: only workflow_dispatch may trigger it (found: {found})")
+            problems.append(
+                f"{path}: only workflow_dispatch may trigger it (found: {found})"
+            )
     else:
         texts = list(_walk_strings(doc))
         if any(BOOTSTRAP_ENV.search(t) for t in texts):
-            problems.append(f"{path}: references bootstrap-dev outside bootstrap-apply.yml")
+            problems.append(
+                f"{path}: references bootstrap-dev outside bootstrap-apply.yml"
+            )
         if any(BOOTSTRAP_SECRET.search(t) for t in texts) or any(
-            re.match(r"BOOTSTRAP_", key, re.IGNORECASE) for key in _walk_secret_maps(doc)
+            re.match(r"BOOTSTRAP_", key, re.IGNORECASE)
+            for key in _walk_secret_maps(doc)
         ):
-            problems.append(f"{path}: references secrets.BOOTSTRAP_* outside bootstrap-apply.yml")
+            problems.append(
+                f"{path}: references secrets.BOOTSTRAP_* outside bootstrap-apply.yml"
+            )
         if any(DYNAMIC_SECRETS.search(t) for t in texts):
-            problems.append(f"{path}: dynamic access to the secrets context is not allowed")
+            problems.append(
+                f"{path}: dynamic access to the secrets context is not allowed"
+            )
     return problems
 
 
@@ -209,7 +309,8 @@ def discover(root):
             continue
         posix = rel.as_posix()
         if path.suffix in {".yml", ".yaml"} and (
-            posix.startswith(".github/workflows/") or path.name in {"action.yml", "action.yaml"}
+            posix.startswith(".github/workflows/")
+            or path.name in {"action.yml", "action.yaml"}
         ):
             found.append(posix)
     return found

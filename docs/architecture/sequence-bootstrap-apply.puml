@@ -16,19 +16,23 @@ OWN -> GCP : enable SA, create key
 OWN -> ENV : store BOOTSTRAP_SA_KEY, BOOTSTRAP_BILLING_ACCOUNT_ID
 
 == Preflight (before the secret is released) ==
-OWN -> PRE : workflow_dispatch on development (stage)
+OWN -> PRE : workflow_dispatch on development (stage, expected commit, tree, workflow blob)
 PRE -> PRE : check ref development and triggering_actor
-PRE -> PRE : static checks (no external data, provisioner, unknown provider)
-PRE --> OWN : commit SHA and hashes of workflow, infra/bootstrap, guard
-OWN -> OWN : compare with approved implementation merge commit
+PRE -> PRE : static checks (no external data, provisioner, module, override or tfvars file)
+PRE -> PRE : compare commit, tree and workflow IDs with the inputs
+alt any mismatch
+  PRE --> OWN : FAILED before approval 1, no secret released
+end
+PRE --> OWN : verified commit and tree IDs
 
 == Plan ==
 PLAN -> ENV : request approval 1
 OWN --> ENV : approve (secret released to this job)
 PLAN -> PLAN : check ref and triggering_actor
-PLAN -> GCS : init gcs backend, state object must exist
+PLAN -> PLAN : write backend override
+PLAN -> GCS : init, state object must exist
 PLAN -> GCP : terraform plan -out (output redirected)
-PLAN -> PLAN : guard, deny by default per stage
+PLAN -> PLAN : guard: resource changes and planned configuration, deny by default
 alt guard fails
   PLAN --> OWN : FAILED, nothing stored, nothing applied
 end
@@ -40,19 +44,19 @@ APPLY -> ENV : request approval 2
 OWN -> OWN : review summary
 OWN --> ENV : approve
 APPLY -> APPLY : check ref and triggering_actor
-APPLY -> GCS : fetch plan, SHA-256 must equal plan job output
-alt hash mismatch or stale plan
+APPLY -> GCS : fetch plan, SHA-256 must equal plan job output, age at most 24 hours
+alt hash mismatch, too old or stale plan
   APPLY --> OWN : FAILED, no apply
 end
 APPLY -> APPLY : guard again on the saved plan
 APPLY -> GCP : terraform apply saved plan (state lock held)
-APPLY -> GCS : delete plan objects and noncurrent versions
+APPLY -> GCS : delete all generations of the plan objects
 APPLY -> GCP : plan -detailed-exitcode, drift check must be 0
 APPLY --> OWN : result summary
 
 == Verify and decommission ==
 OWN -> OWN : Verify deployer identity, Deploy dev auth, plan-dev, dev plan and apply
-OWN -> GCP : disable SA, delete key; after last stage delete SA and billing role
+OWN -> GCP : disable SA, delete key; after last stage delete SA, billing role, dangling members, expired bindings
 OWN -> ENV : delete secrets and environment
 OWN -> OWN : merge PR removing bootstrap-apply.yml
 @enduml

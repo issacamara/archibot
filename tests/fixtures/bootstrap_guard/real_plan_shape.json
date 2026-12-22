@@ -1,0 +1,1183 @@
+{
+ "_note": "Sanitized subset of a real `terraform show -json` plan (Terraform 1.13.5, google 6.50.0, creates against empty state, fake credentials, -refresh=false). Provider access_token removed; the data.google_project.this configuration entry is hand-added because the capture removed that data source. Only the shape is asserted.",
+ "configuration": {
+  "provider_config": {
+   "google": {
+    "expressions": {
+     "billing_project": {
+      "references": [
+       "var.project_id"
+      ]
+     },
+     "project": {
+      "references": [
+       "var.project_id"
+      ]
+     },
+     "region": {
+      "references": [
+       "var.region"
+      ]
+     },
+     "user_project_override": {
+      "constant_value": true
+     }
+    },
+    "full_name": "registry.terraform.io/hashicorp/google",
+    "name": "google",
+    "version_constraint": "~> 6.0"
+   }
+  },
+  "root_module": {
+   "outputs": {
+    "deployer_service_account_email": {
+     "expression": {
+      "references": [
+       "google_service_account.deployer.email",
+       "google_service_account.deployer"
+      ]
+     }
+    },
+    "planner_service_account_email": {
+     "expression": {
+      "references": [
+       "google_service_account.planner.email",
+       "google_service_account.planner"
+      ]
+     }
+    },
+    "state_bucket": {
+     "expression": {
+      "references": [
+       "google_storage_bucket.state.name",
+       "google_storage_bucket.state"
+      ]
+     }
+    },
+    "workload_identity_provider": {
+     "description": "Provider resource name for google-github-actions/auth.",
+     "expression": {
+      "references": [
+       "google_iam_workload_identity_pool_provider.github.name",
+       "google_iam_workload_identity_pool_provider.github"
+      ]
+     }
+    }
+   },
+   "resources": [
+    {
+     "address": "google_billing_budget.monthly",
+     "depends_on": [
+      "google_project_service.apis"
+     ],
+     "expressions": {
+      "amount": [
+       {
+        "specified_amount": [
+         {
+          "currency_code": {
+           "references": [
+            "var.budget_currency"
+           ]
+          },
+          "units": {
+           "references": [
+            "var.budget_amount"
+           ]
+          }
+         }
+        ]
+       }
+      ],
+      "billing_account": {
+       "references": [
+        "var.billing_account_id"
+       ]
+      },
+      "budget_filter": [
+       {
+        "projects": {
+         "constant_value": [
+          "projects/123456789012"
+         ]
+        }
+       }
+      ],
+      "display_name": {
+       "references": [
+        "var.project_id"
+       ]
+      },
+      "threshold_rules": [
+       {
+        "threshold_percent": {
+         "constant_value": 0.5
+        }
+       },
+       {
+        "threshold_percent": {
+         "constant_value": 0.9
+        }
+       },
+       {
+        "threshold_percent": {
+         "constant_value": 1
+        }
+       },
+       {
+        "spend_basis": {
+         "constant_value": "FORECASTED_SPEND"
+        },
+        "threshold_percent": {
+         "constant_value": 1
+        }
+       }
+      ]
+     },
+     "mode": "managed",
+     "name": "monthly",
+     "provider_config_key": "google",
+     "schema_version": 1,
+     "type": "google_billing_budget"
+    },
+    {
+     "address": "google_iam_workload_identity_pool.github",
+     "depends_on": [
+      "google_project_service.apis"
+     ],
+     "expressions": {
+      "display_name": {
+       "constant_value": "GitHub Actions"
+      },
+      "project": {
+       "references": [
+        "var.project_id"
+       ]
+      },
+      "workload_identity_pool_id": {
+       "constant_value": "github"
+      }
+     },
+     "mode": "managed",
+     "name": "github",
+     "provider_config_key": "google",
+     "schema_version": 0,
+     "type": "google_iam_workload_identity_pool"
+    },
+    {
+     "address": "google_iam_workload_identity_pool_provider.github",
+     "expressions": {
+      "attribute_condition": {
+       "references": [
+        "var.github_repository_id",
+        "var.github_repository_owner_id"
+       ]
+      },
+      "attribute_mapping": {
+       "references": [
+        "var.retain_legacy_github_bindings"
+       ]
+      },
+      "display_name": {
+       "constant_value": "GitHub OIDC"
+      },
+      "oidc": [
+       {
+        "issuer_uri": {
+         "constant_value": "https://token.actions.githubusercontent.com"
+        }
+       }
+      ],
+      "project": {
+       "references": [
+        "var.project_id"
+       ]
+      },
+      "workload_identity_pool_id": {
+       "references": [
+        "google_iam_workload_identity_pool.github.workload_identity_pool_id",
+        "google_iam_workload_identity_pool.github"
+       ]
+      },
+      "workload_identity_pool_provider_id": {
+       "constant_value": "github-oidc"
+      }
+     },
+     "mode": "managed",
+     "name": "github",
+     "provider_config_key": "google",
+     "schema_version": 0,
+     "type": "google_iam_workload_identity_pool_provider"
+    },
+    {
+     "address": "google_project_iam_custom_role.planner_extra",
+     "expressions": {
+      "description": {
+       "constant_value": "Read-only permissions missing from roles/viewer for terraform plan of infra/app."
+      },
+      "permissions": {
+       "constant_value": [
+        "storage.buckets.get",
+        "storage.buckets.getIamPolicy",
+        "iap.web.getIamPolicy",
+        "iap.webServices.getIamPolicy",
+        "cloudtasks.queues.getIamPolicy"
+       ]
+      },
+      "project": {
+       "references": [
+        "var.project_id"
+       ]
+      },
+      "role_id": {
+       "constant_value": "archivistPlannerExtra"
+      },
+      "title": {
+       "constant_value": "Archivist planner extra read"
+      }
+     },
+     "mode": "managed",
+     "name": "planner_extra",
+     "provider_config_key": "google",
+     "schema_version": 0,
+     "type": "google_project_iam_custom_role"
+    },
+    {
+     "address": "google_project_iam_member.deployer",
+     "expressions": {
+      "member": {
+       "references": [
+        "google_service_account.deployer.email",
+        "google_service_account.deployer"
+       ]
+      },
+      "project": {
+       "references": [
+        "var.project_id"
+       ]
+      },
+      "role": {
+       "references": [
+        "each.value"
+       ]
+      }
+     },
+     "for_each_expression": {
+      "references": [
+       "local.deployer_roles"
+      ]
+     },
+     "mode": "managed",
+     "name": "deployer",
+     "provider_config_key": "google",
+     "schema_version": 0,
+     "type": "google_project_iam_member"
+    },
+    {
+     "address": "google_project_iam_member.planner_extra",
+     "expressions": {
+      "member": {
+       "references": [
+        "google_service_account.planner.email",
+        "google_service_account.planner"
+       ]
+      },
+      "project": {
+       "references": [
+        "var.project_id"
+       ]
+      },
+      "role": {
+       "references": [
+        "google_project_iam_custom_role.planner_extra.id",
+        "google_project_iam_custom_role.planner_extra"
+       ]
+      }
+     },
+     "mode": "managed",
+     "name": "planner_extra",
+     "provider_config_key": "google",
+     "schema_version": 0,
+     "type": "google_project_iam_member"
+    },
+    {
+     "address": "google_project_iam_member.planner_viewer",
+     "expressions": {
+      "member": {
+       "references": [
+        "google_service_account.planner.email",
+        "google_service_account.planner"
+       ]
+      },
+      "project": {
+       "references": [
+        "var.project_id"
+       ]
+      },
+      "role": {
+       "constant_value": "roles/viewer"
+      }
+     },
+     "mode": "managed",
+     "name": "planner_viewer",
+     "provider_config_key": "google",
+     "schema_version": 0,
+     "type": "google_project_iam_member"
+    },
+    {
+     "address": "google_project_service.apis",
+     "expressions": {
+      "disable_on_destroy": {
+       "constant_value": false
+      },
+      "project": {
+       "references": [
+        "var.project_id"
+       ]
+      },
+      "service": {
+       "references": [
+        "each.value"
+       ]
+      }
+     },
+     "for_each_expression": {
+      "references": [
+       "local.apis"
+      ]
+     },
+     "mode": "managed",
+     "name": "apis",
+     "provider_config_key": "google",
+     "schema_version": 0,
+     "type": "google_project_service"
+    },
+    {
+     "address": "google_service_account.deployer",
+     "depends_on": [
+      "google_project_service.apis"
+     ],
+     "expressions": {
+      "account_id": {
+       "constant_value": "deployer"
+      },
+      "display_name": {
+       "constant_value": "Terraform deployer (GitHub Actions)"
+      },
+      "project": {
+       "references": [
+        "var.project_id"
+       ]
+      }
+     },
+     "mode": "managed",
+     "name": "deployer",
+     "provider_config_key": "google",
+     "schema_version": 0,
+     "type": "google_service_account"
+    },
+    {
+     "address": "google_service_account.planner",
+     "depends_on": [
+      "google_project_service.apis"
+     ],
+     "expressions": {
+      "account_id": {
+       "constant_value": "planner"
+      },
+      "display_name": {
+       "constant_value": "Terraform planner, read-only (GitHub Actions)"
+      },
+      "project": {
+       "references": [
+        "var.project_id"
+       ]
+      }
+     },
+     "mode": "managed",
+     "name": "planner",
+     "provider_config_key": "google",
+     "schema_version": 0,
+     "type": "google_service_account"
+    },
+    {
+     "address": "google_service_account_iam_member.deployer_wif",
+     "count_expression": {
+      "references": [
+       "var.retain_legacy_github_bindings"
+      ]
+     },
+     "expressions": {
+      "member": {
+       "references": [
+        "google_iam_workload_identity_pool.github.name",
+        "google_iam_workload_identity_pool.github",
+        "var.github_repository",
+        "local.deploy_ref"
+       ]
+      },
+      "role": {
+       "constant_value": "roles/iam.workloadIdentityUser"
+      },
+      "service_account_id": {
+       "references": [
+        "google_service_account.deployer.name",
+        "google_service_account.deployer"
+       ]
+      }
+     },
+     "mode": "managed",
+     "name": "deployer_wif",
+     "provider_config_key": "google",
+     "schema_version": 0,
+     "type": "google_service_account_iam_member"
+    },
+    {
+     "address": "google_service_account_iam_member.deployer_wif_by_id",
+     "expressions": {
+      "member": {
+       "references": [
+        "google_iam_workload_identity_pool.github.name",
+        "google_iam_workload_identity_pool.github",
+        "var.github_repository_id",
+        "local.deploy_ref"
+       ]
+      },
+      "role": {
+       "constant_value": "roles/iam.workloadIdentityUser"
+      },
+      "service_account_id": {
+       "references": [
+        "google_service_account.deployer.name",
+        "google_service_account.deployer"
+       ]
+      }
+     },
+     "mode": "managed",
+     "name": "deployer_wif_by_id",
+     "provider_config_key": "google",
+     "schema_version": 0,
+     "type": "google_service_account_iam_member"
+    },
+    {
+     "address": "google_service_account_iam_member.planner_wif",
+     "count_expression": {
+      "references": [
+       "var.retain_legacy_github_bindings"
+      ]
+     },
+     "expressions": {
+      "member": {
+       "references": [
+        "google_iam_workload_identity_pool.github.name",
+        "google_iam_workload_identity_pool.github",
+        "var.github_repository"
+       ]
+      },
+      "role": {
+       "constant_value": "roles/iam.workloadIdentityUser"
+      },
+      "service_account_id": {
+       "references": [
+        "google_service_account.planner.name",
+        "google_service_account.planner"
+       ]
+      }
+     },
+     "mode": "managed",
+     "name": "planner_wif",
+     "provider_config_key": "google",
+     "schema_version": 0,
+     "type": "google_service_account_iam_member"
+    },
+    {
+     "address": "google_service_account_iam_member.planner_wif_by_id",
+     "expressions": {
+      "member": {
+       "references": [
+        "google_iam_workload_identity_pool.github.name",
+        "google_iam_workload_identity_pool.github",
+        "var.github_repository_id"
+       ]
+      },
+      "role": {
+       "constant_value": "roles/iam.workloadIdentityUser"
+      },
+      "service_account_id": {
+       "references": [
+        "google_service_account.planner.name",
+        "google_service_account.planner"
+       ]
+      }
+     },
+     "mode": "managed",
+     "name": "planner_wif_by_id",
+     "provider_config_key": "google",
+     "schema_version": 0,
+     "type": "google_service_account_iam_member"
+    },
+    {
+     "address": "google_storage_bucket.state",
+     "depends_on": [
+      "google_project_service.apis"
+     ],
+     "expressions": {
+      "force_destroy": {
+       "constant_value": false
+      },
+      "lifecycle_rule": [
+       {
+        "action": [
+         {
+          "type": {
+           "constant_value": "Delete"
+          }
+         }
+        ],
+        "condition": [
+         {
+          "days_since_noncurrent_time": {
+           "constant_value": 30
+          }
+         }
+        ]
+       },
+       {
+        "action": [
+         {
+          "type": {
+           "constant_value": "Delete"
+          }
+         }
+        ],
+        "condition": [
+         {
+          "age": {
+           "constant_value": 1
+          },
+          "matches_prefix": {
+           "constant_value": [
+            "bootstrap-plans/"
+           ]
+          },
+          "with_state": {
+           "constant_value": "LIVE"
+          }
+         }
+        ]
+       },
+       {
+        "action": [
+         {
+          "type": {
+           "constant_value": "Delete"
+          }
+         }
+        ],
+        "condition": [
+         {
+          "days_since_noncurrent_time": {
+           "constant_value": 1
+          },
+          "matches_prefix": {
+           "constant_value": [
+            "bootstrap-plans/"
+           ]
+          }
+         }
+        ]
+       }
+      ],
+      "location": {
+       "references": [
+        "var.region"
+       ]
+      },
+      "name": {
+       "references": [
+        "var.project_id"
+       ]
+      },
+      "project": {
+       "references": [
+        "var.project_id"
+       ]
+      },
+      "public_access_prevention": {
+       "constant_value": "enforced"
+      },
+      "uniform_bucket_level_access": {
+       "constant_value": true
+      },
+      "versioning": [
+       {
+        "enabled": {
+         "constant_value": true
+        }
+       }
+      ]
+     },
+     "mode": "managed",
+     "name": "state",
+     "provider_config_key": "google",
+     "schema_version": 3,
+     "type": "google_storage_bucket"
+    },
+    {
+     "address": "google_storage_bucket_iam_member.state_deployer",
+     "expressions": {
+      "bucket": {
+       "references": [
+        "google_storage_bucket.state.name",
+        "google_storage_bucket.state"
+       ]
+      },
+      "member": {
+       "references": [
+        "google_service_account.deployer.email",
+        "google_service_account.deployer"
+       ]
+      },
+      "role": {
+       "constant_value": "roles/storage.objectAdmin"
+      }
+     },
+     "mode": "managed",
+     "name": "state_deployer",
+     "provider_config_key": "google",
+     "schema_version": 0,
+     "type": "google_storage_bucket_iam_member"
+    },
+    {
+     "address": "google_storage_bucket_iam_member.state_planner",
+     "expressions": {
+      "bucket": {
+       "references": [
+        "google_storage_bucket.state.name",
+        "google_storage_bucket.state"
+       ]
+      },
+      "member": {
+       "references": [
+        "google_service_account.planner.email",
+        "google_service_account.planner"
+       ]
+      },
+      "role": {
+       "constant_value": "roles/storage.objectViewer"
+      }
+     },
+     "mode": "managed",
+     "name": "state_planner",
+     "provider_config_key": "google",
+     "schema_version": 0,
+     "type": "google_storage_bucket_iam_member"
+    },
+    {
+     "address": "data.google_project.this",
+     "expressions": {
+      "project_id": {
+       "references": [
+        "var.project_id"
+       ]
+      }
+     },
+     "mode": "data",
+     "name": "this",
+     "provider_config_key": "google",
+     "schema_version": 1,
+     "type": "google_project"
+    }
+   ],
+   "variables": {
+    "billing_account_id": {
+     "description": "Billing account ID linked to the project (format XXXXXX-XXXXXX-XXXXXX)."
+    },
+    "budget_amount": {
+     "default": 5,
+     "description": "Monthly budget amount."
+    },
+    "budget_currency": {
+     "default": "EUR",
+     "description": "Budget currency. Must equal the billing account currency or the budget is refused."
+    },
+    "environment": {
+     "description": "Environment name. Selects the branch the deployer is bound to (dev: development, prod: main)."
+    },
+    "github_repository": {
+     "default": "issacamara/archivist",
+     "description": "Original owner/name for retaining the legacy IAM members during cutover."
+    },
+    "github_repository_id": {
+     "description": "Immutable numeric ID of the GitHub repository."
+    },
+    "github_repository_owner_id": {
+     "description": "Immutable numeric ID of the GitHub repository owner."
+    },
+    "project_id": {
+     "description": "GCP project ID of this environment (dev-archibot or prod-archibot)."
+    },
+    "region": {
+     "default": "europe-west1",
+     "description": "Default region."
+    },
+    "retain_legacy_github_bindings": {
+     "default": false,
+     "description": "Keep the original slug-based mappings and IAM members during the first cutover apply."
+    }
+   }
+  }
+ },
+ "format_version": "1.2",
+ "output_changes": {
+  "deployer_service_account_email": {
+   "actions": [
+    "create"
+   ],
+   "after": "deployer@dev-archibot.iam.gserviceaccount.com",
+   "after_sensitive": false,
+   "after_unknown": false,
+   "before": null,
+   "before_sensitive": false
+  },
+  "planner_service_account_email": {
+   "actions": [
+    "create"
+   ],
+   "after": "planner@dev-archibot.iam.gserviceaccount.com",
+   "after_sensitive": false,
+   "after_unknown": false,
+   "before": null,
+   "before_sensitive": false
+  },
+  "state_bucket": {
+   "actions": [
+    "create"
+   ],
+   "after": "dev-archibot-tfstate",
+   "after_sensitive": false,
+   "after_unknown": false,
+   "before": null,
+   "before_sensitive": false
+  },
+  "workload_identity_provider": {
+   "actions": [
+    "create"
+   ],
+   "after_sensitive": false,
+   "after_unknown": true,
+   "before": null,
+   "before_sensitive": false
+  }
+ },
+ "resource_changes": [
+  {
+   "address": "google_billing_budget.monthly",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "after": {
+     "all_updates_rule": [],
+     "amount": [
+      {
+       "last_period_amount": null,
+       "specified_amount": [
+        {
+         "currency_code": "EUR",
+         "nanos": null,
+         "units": "5"
+        }
+       ]
+      }
+     ],
+     "billing_account": "000000-000000-000000",
+     "budget_filter": [
+      {
+       "calendar_period": null,
+       "credit_types_treatment": "INCLUDE_ALL_CREDITS",
+       "custom_period": [],
+       "projects": [
+        "projects/123456789012"
+       ],
+       "resource_ancestors": null
+      }
+     ],
+     "display_name": "dev-archibot monthly budget",
+     "ownership_scope": null,
+     "threshold_rules": [
+      {
+       "spend_basis": "CURRENT_SPEND",
+       "threshold_percent": 0.5
+      },
+      {
+       "spend_basis": "CURRENT_SPEND",
+       "threshold_percent": 0.9
+      },
+      {
+       "spend_basis": "CURRENT_SPEND",
+       "threshold_percent": 1
+      },
+      {
+       "spend_basis": "FORECASTED_SPEND",
+       "threshold_percent": 1
+      }
+     ],
+     "timeouts": null
+    },
+    "after_sensitive": {
+     "all_updates_rule": [],
+     "amount": [
+      {
+       "specified_amount": [
+        {}
+       ]
+      }
+     ],
+     "budget_filter": [
+      {
+       "credit_types": [],
+       "custom_period": [],
+       "labels": {},
+       "projects": [
+        false
+       ],
+       "services": [],
+       "subaccounts": []
+      }
+     ],
+     "threshold_rules": [
+      {},
+      {},
+      {},
+      {}
+     ]
+    },
+    "after_unknown": {
+     "all_updates_rule": [],
+     "amount": [
+      {
+       "specified_amount": [
+        {}
+       ]
+      }
+     ],
+     "budget_filter": [
+      {
+       "credit_types": true,
+       "custom_period": [],
+       "labels": true,
+       "projects": [
+        false
+       ],
+       "services": true,
+       "subaccounts": true
+      }
+     ],
+     "id": true,
+     "name": true,
+     "threshold_rules": [
+      {},
+      {},
+      {},
+      {}
+     ]
+    },
+    "before": null,
+    "before_sensitive": false
+   },
+   "mode": "managed",
+   "name": "monthly",
+   "provider_name": "registry.terraform.io/hashicorp/google",
+   "type": "google_billing_budget"
+  },
+  {
+   "address": "google_iam_workload_identity_pool.github",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "after": {
+     "description": null,
+     "disabled": null,
+     "display_name": "GitHub Actions",
+     "project": "dev-archibot",
+     "timeouts": null,
+     "workload_identity_pool_id": "github"
+    },
+    "after_sensitive": {},
+    "after_unknown": {
+     "id": true,
+     "name": true,
+     "state": true
+    },
+    "before": null,
+    "before_sensitive": false
+   },
+   "mode": "managed",
+   "name": "github",
+   "provider_name": "registry.terraform.io/hashicorp/google",
+   "type": "google_iam_workload_identity_pool"
+  },
+  {
+   "address": "google_iam_workload_identity_pool_provider.github",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "after": {
+     "attribute_condition": "assertion.repository_id == \"1234567890\" && assertion.repository_owner_id == \"987654321\"",
+     "attribute_mapping": {
+      "attribute.repository": "assertion.repository",
+      "attribute.repository_id": "assertion.repository_id",
+      "attribute.repository_id_ref": "assertion.repository_id + \"/\" + assertion.ref",
+      "attribute.repository_ref": "assertion.repository + \"/\" + assertion.ref",
+      "google.subject": "assertion.sub"
+     },
+     "aws": [],
+     "description": null,
+     "disabled": null,
+     "display_name": "GitHub OIDC",
+     "oidc": [
+      {
+       "allowed_audiences": null,
+       "issuer_uri": "https://token.actions.githubusercontent.com",
+       "jwks_json": null
+      }
+     ],
+     "project": "dev-archibot",
+     "saml": [],
+     "timeouts": null,
+     "workload_identity_pool_id": "github",
+     "workload_identity_pool_provider_id": "github-oidc",
+     "x509": []
+    },
+    "after_sensitive": {
+     "attribute_mapping": {},
+     "aws": [],
+     "oidc": [
+      {}
+     ],
+     "saml": [],
+     "x509": []
+    },
+    "after_unknown": {
+     "attribute_mapping": {},
+     "aws": [],
+     "id": true,
+     "name": true,
+     "oidc": [
+      {}
+     ],
+     "saml": [],
+     "state": true,
+     "x509": []
+    },
+    "before": null,
+    "before_sensitive": false
+   },
+   "mode": "managed",
+   "name": "github",
+   "provider_name": "registry.terraform.io/hashicorp/google",
+   "type": "google_iam_workload_identity_pool_provider"
+  },
+  {
+   "address": "google_project_iam_custom_role.planner_extra",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "after": {
+     "description": "Read-only permissions missing from roles/viewer for terraform plan of infra/app.",
+     "permissions": [
+      "cloudtasks.queues.getIamPolicy",
+      "iap.web.getIamPolicy",
+      "iap.webServices.getIamPolicy",
+      "storage.buckets.get",
+      "storage.buckets.getIamPolicy"
+     ],
+     "project": "dev-archibot",
+     "role_id": "archivistPlannerExtra",
+     "stage": "GA",
+     "title": "Archivist planner extra read"
+    },
+    "after_sensitive": {
+     "permissions": [
+      false,
+      false,
+      false,
+      false,
+      false
+     ]
+    },
+    "after_unknown": {
+     "deleted": true,
+     "id": true,
+     "name": true,
+     "permissions": [
+      false,
+      false,
+      false,
+      false,
+      false
+     ]
+    },
+    "before": null,
+    "before_sensitive": false
+   },
+   "mode": "managed",
+   "name": "planner_extra",
+   "provider_name": "registry.terraform.io/hashicorp/google",
+   "type": "google_project_iam_custom_role"
+  },
+  {
+   "address": "google_project_iam_member.deployer[\"roles/artifactregistry.admin\"]",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "after": {
+     "condition": [],
+     "member": "serviceAccount:deployer@dev-archibot.iam.gserviceaccount.com",
+     "project": "dev-archibot",
+     "role": "roles/artifactregistry.admin"
+    },
+    "after_sensitive": {
+     "condition": []
+    },
+    "after_unknown": {
+     "condition": [],
+     "etag": true,
+     "id": true
+    },
+    "before": null,
+    "before_sensitive": false
+   },
+   "index": "roles/artifactregistry.admin",
+   "mode": "managed",
+   "name": "deployer",
+   "provider_name": "registry.terraform.io/hashicorp/google",
+   "type": "google_project_iam_member"
+  },
+  {
+   "address": "google_project_iam_member.deployer[\"roles/cloudtasks.queueAdmin\"]",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "after": {
+     "condition": [],
+     "member": "serviceAccount:deployer@dev-archibot.iam.gserviceaccount.com",
+     "project": "dev-archibot",
+     "role": "roles/cloudtasks.queueAdmin"
+    },
+    "after_sensitive": {
+     "condition": []
+    },
+    "after_unknown": {
+     "condition": [],
+     "etag": true,
+     "id": true
+    },
+    "before": null,
+    "before_sensitive": false
+   },
+   "index": "roles/cloudtasks.queueAdmin",
+   "mode": "managed",
+   "name": "deployer",
+   "provider_name": "registry.terraform.io/hashicorp/google",
+   "type": "google_project_iam_member"
+  },
+  {
+   "address": "google_project_iam_member.deployer[\"roles/datastore.owner\"]",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "after": {
+     "condition": [],
+     "member": "serviceAccount:deployer@dev-archibot.iam.gserviceaccount.com",
+     "project": "dev-archibot",
+     "role": "roles/datastore.owner"
+    },
+    "after_sensitive": {
+     "condition": []
+    },
+    "after_unknown": {
+     "condition": [],
+     "etag": true,
+     "id": true
+    },
+    "before": null,
+    "before_sensitive": false
+   },
+   "index": "roles/datastore.owner",
+   "mode": "managed",
+   "name": "deployer",
+   "provider_name": "registry.terraform.io/hashicorp/google",
+   "type": "google_project_iam_member"
+  },
+  {
+   "address": "google_project_iam_member.deployer[\"roles/iam.serviceAccountAdmin\"]",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "after": {
+     "condition": [],
+     "member": "serviceAccount:deployer@dev-archibot.iam.gserviceaccount.com",
+     "project": "dev-archibot",
+     "role": "roles/iam.serviceAccountAdmin"
+    },
+    "after_sensitive": {
+     "condition": []
+    },
+    "after_unknown": {
+     "condition": [],
+     "etag": true,
+     "id": true
+    },
+    "before": null,
+    "before_sensitive": false
+   },
+   "index": "roles/iam.serviceAccountAdmin",
+   "mode": "managed",
+   "name": "deployer",
+   "provider_name": "registry.terraform.io/hashicorp/google",
+   "type": "google_project_iam_member"
+  }
+ ],
+ "terraform_version": "1.13.5",
+ "variables": {
+  "billing_account_id": {
+   "value": "000000-000000-000000"
+  },
+  "budget_amount": {
+   "value": 5
+  },
+  "budget_currency": {
+   "value": "EUR"
+  },
+  "environment": {
+   "value": "dev"
+  },
+  "github_repository": {
+   "value": "issacamara/archivist"
+  },
+  "github_repository_id": {
+   "value": "1234567890"
+  },
+  "github_repository_owner_id": {
+   "value": "987654321"
+  },
+  "project_id": {
+   "value": "dev-archibot"
+  },
+  "region": {
+   "value": "europe-west1"
+  },
+  "retain_legacy_github_bindings": {
+   "value": "true"
+  }
+ }
+}

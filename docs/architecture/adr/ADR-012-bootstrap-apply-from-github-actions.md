@@ -7,6 +7,7 @@
 - Status: Proposed (becomes Accepted when the owner approves the exact head of the architecture PR)
 - Amends: [ADR-005](ADR-005-terraform-projects-state-and-identity.md) (bootstrap is "applied by the owner" with local state and owner credentials). Related: [ADR-011](ADR-011-archibot-identity.md), issue #126, PR #72, epic #88
 - Owner decision relayed in chat (option 1): a one-time, manually dispatched, approval-gated workflow that plans and applies `infra/bootstrap` with a short-lived credential the owner creates, stores as a protected environment secret and deletes after the cutover
+- Amended by: [ADR-013](ADR-013-bootstrap-apply-registration-stub-on-main.md) (issue #151): the workflow must be registered on the default branch through an inert stub on `main`; the ref and actor guard in decision item 1 is a property of the `development` copy, and the environment branch policy is the primary control against another ref. This document is the bootstrap ADR-012; the evaluation ADR-012 is `docs/architecture/evaluation/ADR-012-evaluation-runs.md`.
 - Design: [bootstrap-apply-design.md](../bootstrap-apply-design.md). Visual source: [sequence-bootstrap-apply.puml](../sequence-bootstrap-apply.puml)
 
 ## Context

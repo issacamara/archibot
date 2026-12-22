@@ -1,0 +1,36 @@
+# Registration stub (ADR-013, docs/architecture/adr/ADR-013-bootstrap-apply-registration-stub-on-main.md).
+# This file exists on the default branch only so that GitHub registers the Bootstrap apply workflow for
+# workflow_dispatch. The real workflow is the copy on development: dispatch it with --ref development.
+# The stub cannot do anything: no secrets, no environment, no permissions, no checkout, no input is used,
+# and its only job always fails, so a run of this file (for example --ref main) is never mistaken for success.
+# Keep name, trigger and inputs identical to the copy on development. Change this file only through a
+# separately approved pull request into main (ADR-013).
+name: Bootstrap apply
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Bootstrap stage to plan and apply
+        required: true
+        type: choice
+        options:
+          - identity-add
+          - identity-prune
+      expected_commit:
+        description: Approved implementation merge commit recorded on issue 126 (40 lowercase hex characters)
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  registration-stub:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Refuse to run
+        run: |
+          echo "::error::This is the registration stub on main and it never does anything. Dispatch the real workflow with --ref development."
+          exit 1

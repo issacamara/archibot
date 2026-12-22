@@ -62,10 +62,12 @@ jobs:
       - name: Run the bootstrap preflight
         env:
           EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          GITHUB_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/preflight-venv/bin/python" infra/bootstrap/guard/preflight.py \
-            --expected-commit "$EXPECTED_COMMIT" --require-workflow
+            --expected-commit "$EXPECTED_COMMIT" --require-workflow --require-run-identity
 
   plan:
     needs: preflight

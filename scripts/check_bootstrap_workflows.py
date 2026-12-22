@@ -300,6 +300,45 @@ def check_text(path, text):
     return check_document(path, doc, is_action=is_action)
 
 
+def check_apply_preflight(path, text):
+    """Require the run-identity assertion in the preflight job of bootstrap-apply.yml.
+
+    Design section 12.6 and 12.11 (Q5): the step that runs preflight.py must pass --require-run-identity, take
+    GITHUB_WORKFLOW_SHA, GITHUB_SHA and the expected_commit input through `env:`, and keep every expression
+    out of `run`. Removing or weakening the step is a violation, never a silent pass.
+    """
+    try:
+        doc = yaml.load(text, Loader=_Loader)  # noqa: S506 - _Loader subclasses SafeLoader
+    except yaml.YAMLError:
+        return []  # check_text already reports the parse failure
+    jobs = doc.get("jobs") if isinstance(doc, dict) else None
+    job = jobs.get("preflight") if isinstance(jobs, dict) else None
+    steps = job.get("steps") if isinstance(job, dict) else None
+    found = [
+        s
+        for s in (steps if isinstance(steps, list) else [])
+        if isinstance(s, dict) and "preflight.py" in str(s.get("run", ""))
+    ]
+    where = f"{path}: job preflight"
+    if len(found) != 1:
+        return [f"{where}: must have exactly one step that runs preflight.py"]
+    step = found[0]
+    env = step.get("env") if isinstance(step.get("env"), dict) else {}
+    problems = []
+    if "--require-run-identity" not in str(step["run"]):
+        problems.append(f"{where}: preflight.py is not run with --require-run-identity")
+    for name, expr in (
+        ("EXPECTED_COMMIT", "${{ inputs.expected_commit }}"),
+        ("GITHUB_WORKFLOW_SHA", "${{ github.workflow_sha }}"),
+        ("GITHUB_SHA", "${{ github.sha }}"),
+    ):
+        if env.get(name) != expr:
+            problems.append(f"{where}: env {name} must be {expr}")
+    if "${{" in str(step["run"]):
+        problems.append(f"{where}: the preflight step must not use ${{{{ }}}} in run")
+    return problems
+
+
 def discover(root):
     """Return repository-relative paths of every workflow and composite action file."""
     found = []
@@ -322,7 +361,10 @@ def check_repo(root):
     files = discover(root)
     problems = []
     for rel in files:
-        problems.extend(check_text(rel, (root / rel).read_text(encoding="utf-8")))
+        text = (root / rel).read_text(encoding="utf-8")
+        problems.extend(check_text(rel, text))
+        if _is_apply(rel):
+            problems.extend(check_apply_preflight(rel, text))
     return files, problems
 
 

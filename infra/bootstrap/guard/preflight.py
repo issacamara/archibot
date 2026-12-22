@@ -4,7 +4,8 @@
 ADR-012 (bootstrap), design section 4.2 job 1 (`preflight`), threat BT2. Usage:
 
     preflight.py --expected-commit <40 lowercase hex> [--repo-root DIR]
-                 [--require-workflow] [--skip-guard-tests]
+                 [--require-workflow] [--require-run-identity]
+                 [--skip-guard-tests]
 
 This is an ACCIDENTAL-DRIFT check, not the control. It runs inside the
 workflow file a malicious merge could edit, so a modified workflow can drop it.
@@ -20,6 +21,12 @@ It runs before any secret exists, so it is strict and fails closed:
 - Terraform sources are tokenized (comments, quoted strings with escapes and
   interpolation, heredocs) and parsed into blocks; a raw text search is not
   used. Any lexical or structural oddity fails the run.
+- `--require-run-identity` (used by the workflow) asserts, before anything else,
+  that GITHUB_WORKFLOW_SHA, GITHUB_SHA and `--expected-commit` are identical
+  40 lowercase hex values. A workflow file that is not the one at the approved
+  commit (for example the registration stub on main) or a dispatch on another
+  ref makes them differ. Design section 12.6 and 12.11 (Q5). Any empty,
+  missing, malformed or different value fails; malformed values are not echoed.
 - Missing `.github/workflows/bootstrap-apply.yml`: the workflow arrives in
   issue #135. By default its absence is reported as `ABSENT` in the audit
   values and does not fail. `--require-workflow` (to be used by the workflow
@@ -872,11 +879,39 @@ def run_guard_tests(root: Path) -> tuple[bool, str]:
 # --------------------------------- main --------------------------------------
 
 
+RUN_IDENTITY_VARS = ("GITHUB_WORKFLOW_SHA", "GITHUB_SHA")
+
+
+def check_run_identity(expected: str, env: dict[str, str]) -> str | None:
+    """Return None when the workflow, run and input commits are identical.
+
+    Otherwise return a one-line failure message. Malformed values are never
+    echoed; only well-formed 40 lowercase hex values are shown.
+    """
+    values = {name: env.get(name, "") for name in RUN_IDENTITY_VARS}
+    values["expected_commit"] = expected
+    bad = [n for n, v in values.items() if not COMMIT_PATTERN.fullmatch(v)]
+    if bad:
+        return (
+            "FAIL [run-identity] must be exactly 40 lowercase hex characters, "
+            f"but is empty, missing or malformed: {', '.join(bad)} (values not echoed)"
+        )
+    if len(set(values.values())) != 1:
+        shown = ", ".join(f"{n}={v}" for n, v in values.items())
+        return (
+            "FAIL [run-identity] GITHUB_WORKFLOW_SHA, GITHUB_SHA and expected_commit "
+            "must be identical: the running workflow file is not the one at the "
+            f"approved commit ({shown})"
+        )
+    return None
+
+
 def _main(argv: list[str] | None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--expected-commit", required=True)
     parser.add_argument("--repo-root", default=str(REPO_ROOT))
     parser.add_argument("--require-workflow", action="store_true")
+    parser.add_argument("--require-run-identity", action="store_true")
     parser.add_argument(
         "--skip-guard-tests",
         action="store_true",
@@ -887,6 +922,16 @@ def _main(argv: list[str] | None) -> int:
 
     print("Bootstrap preflight")
     expected: str = args.expected_commit
+    if args.require_run_identity:
+        problem = check_run_identity(expected, dict(os.environ))
+        if problem is not None:
+            print(problem)
+            print("RESULT: FAIL")
+            return 1
+        print(
+            "run identity: GITHUB_WORKFLOW_SHA, GITHUB_SHA and expected_commit "
+            f"equal {expected}"
+        )
     if not COMMIT_PATTERN.fullmatch(expected):
         print(
             "FAIL [expected-commit] must be exactly 40 lowercase hex characters "

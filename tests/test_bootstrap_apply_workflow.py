@@ -307,6 +307,19 @@ def analyze(text):  # noqa: C901, PLR0912, PLR0915 - one flat list of independen
         != "${{ inputs.expected_commit }}"
     ):
         v.append("AC-5 expected_commit does not reach preflight through env")
+    if not pre_step or "--require-run-identity" not in pre_step.get("run", ""):
+        v.append("AC-5 preflight does not run preflight.py with --require-run-identity")
+    if not pre_step or (
+        pre_step.get("env", {}).get("GITHUB_WORKFLOW_SHA")
+        != "${{ github.workflow_sha }}"
+        or pre_step.get("env", {}).get("GITHUB_SHA") != "${{ github.sha }}"
+    ):
+        v.append("AC-5 run identity values do not reach preflight through env")
+    if pre_step and "${{" in pre_step.get("run", ""):
+        v.append("AC-5 the preflight step uses an expression inside run")
+    runs_preflight = [st for st in steps_of(pf) if "preflight.py" in st.get("run", "")]
+    if len(runs_preflight) != 1:
+        v.append("AC-5 preflight.py is not run exactly once in the preflight job")
     for name in ("plan", "apply"):
         if "needs" not in jobs.get(name, {}):
             v.append(f"AC-5 job {name} has no needs")
@@ -652,7 +665,7 @@ def test_guard_and_preflight_interfaces_match_the_workflow(text):
     pre = (ROOT / "infra/bootstrap/guard/preflight.py").read_text(encoding="utf-8")
     for flag in ("--stage", "--plan", "--repository-id", "--owner-id"):
         assert flag in guard and flag in text
-    for flag in ("--expected-commit", "--require-workflow"):
+    for flag in ("--expected-commit", "--require-workflow", "--require-run-identity"):
         assert flag in pre and flag in text
     assert "--skip-guard-tests" not in text
 
@@ -1090,6 +1103,30 @@ MUTATIONS = {
             '            echo "plan_prefix=${prefix}"\n            echo "approved=true"\n',
         ),
         "undesigned step outputs",
+    ),
+    "run identity flag removed": (
+        lambda t: mutate(t, " --require-run-identity", ""),
+        "--require-run-identity",
+    ),
+    "run identity workflow sha removed": (
+        lambda t: mutate(
+            t, "          GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}\n", ""
+        ),
+        "run identity values",
+    ),
+    "run identity sha wrong context": (
+        lambda t: mutate(
+            t, "GITHUB_SHA: ${{ github.sha }}", "GITHUB_SHA: ${{ github.ref }}"
+        ),
+        "run identity values",
+    ),
+    "run identity expression in run": (
+        lambda t: mutate(
+            t,
+            '--expected-commit "$EXPECTED_COMMIT"',
+            "--expected-commit ${{ inputs.expected_commit }}",
+        ),
+        "expression inside run",
     ),
     "delete verification fails open": (
         lambda t: mutate(

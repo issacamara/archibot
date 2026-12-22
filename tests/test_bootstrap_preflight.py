@@ -832,3 +832,119 @@ def test_full_run_on_the_repository_including_guard_tests():
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "guard unit tests: passed" in proc.stdout and "RESULT: PASS" in proc.stdout
+
+
+# Run identity: GITHUB_WORKFLOW_SHA, GITHUB_SHA and expected_commit are identical (issue #164)
+GOOD = "a" * 40
+OTHER = "b" * 40
+
+
+def _identity_env(monkeypatch, workflow=GOOD, sha=GOOD):
+    for name, value in (("GITHUB_WORKFLOW_SHA", workflow), ("GITHUB_SHA", sha)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+
+
+def test_run_identity_match_returns_none():
+    env = {"GITHUB_WORKFLOW_SHA": GOOD, "GITHUB_SHA": GOOD}
+    assert preflight.check_run_identity(GOOD, env) is None
+
+
+@pytest.mark.parametrize(
+    ("expected", "workflow", "sha"),
+    [
+        (OTHER, GOOD, GOOD),  # expected_commit differs
+        (GOOD, OTHER, GOOD),  # workflow sha differs (for example the stub on main)
+        (GOOD, GOOD, OTHER),  # run sha differs
+        (GOOD, OTHER, OTHER),
+    ],
+)
+def test_run_identity_mismatch_fails(expected, workflow, sha):
+    msg = preflight.check_run_identity(
+        expected, {"GITHUB_WORKFLOW_SHA": workflow, "GITHUB_SHA": sha}
+    )
+    assert msg is not None and msg.startswith("FAIL [run-identity]")
+    assert "must be identical" in msg
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        GOOD.upper(),
+        GOOD[:39],
+        GOOD[:7],
+        GOOD + "a",
+        "g" * 40,
+        GOOD + "\n",
+        " " + GOOD,
+    ],
+)
+@pytest.mark.parametrize("which", ["expected", "workflow", "sha"])
+def test_run_identity_empty_uppercase_short_nonhex_fail(bad, which):
+    expected, workflow, sha = GOOD, GOOD, GOOD
+    if which == "expected":
+        expected = bad
+    elif which == "workflow":
+        workflow = bad
+    else:
+        sha = bad
+    msg = preflight.check_run_identity(
+        expected, {"GITHUB_WORKFLOW_SHA": workflow, "GITHUB_SHA": sha}
+    )
+    assert msg is not None and "malformed" in msg
+    assert bad == "" or bad.strip() not in msg
+
+
+def test_run_identity_missing_env_fails():
+    assert "GITHUB_SHA" in preflight.check_run_identity(
+        GOOD, {"GITHUB_WORKFLOW_SHA": GOOD}
+    )
+    assert "GITHUB_WORKFLOW_SHA" in preflight.check_run_identity(
+        GOOD, {"GITHUB_SHA": GOOD}
+    )
+    assert preflight.check_run_identity(GOOD, {}) is not None
+
+
+def test_run_identity_through_main_passes_and_runs_before_other_checks(
+    run, repo, monkeypatch
+):
+    root, commit = repo
+    _identity_env(monkeypatch, commit, commit)
+    rc, out = run(root, commit, "--require-run-identity")
+    assert rc == 0, out
+    assert out.index("run identity:") < out.index("commit: HEAD equals")
+
+
+@pytest.mark.parametrize(
+    ("workflow", "sha"),
+    [(OTHER, None), (None, OTHER), ("", ""), (None, None), ("ABC", "ABC")],
+)
+def test_run_identity_through_main_fails_closed(run, repo, monkeypatch, workflow, sha):
+    root, commit = repo
+    _identity_env(
+        monkeypatch,
+        workflow if workflow is not None else None,
+        sha if sha is not None else None,
+    )
+    rc, out = run(root, commit, "--require-run-identity")
+    assert rc == 1, out
+    assert "FAIL [run-identity]" in out and "RESULT: FAIL" in out
+    assert "AUDIT VALUES" not in out and "static checks" not in out
+
+
+def test_run_identity_main_mismatch_with_zero_commit_dry_run(run, repo, monkeypatch):
+    root, commit = repo
+    _identity_env(monkeypatch, commit, commit)
+    rc, out = run(root, "0" * 40, "--require-run-identity")
+    assert rc == 1
+    assert "FAIL [run-identity]" in out and "must be identical" in out
+
+
+def test_run_identity_not_checked_without_the_flag(run, repo, monkeypatch):
+    root, commit = repo
+    _identity_env(monkeypatch, None, None)
+    rc, out = run(root, commit)
+    assert rc == 0 and "run identity" not in out

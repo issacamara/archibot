@@ -63,7 +63,7 @@ terraform output
 
 **If you applied bootstrap before `archivistPlannerExtra` existed**, re-apply it for each environment (`terraform apply -var-file=env/$ENV.tfvars`); until then the plan job fails at refresh with permission errors.
 
-**Move bootstrap state into its bucket** (optional but recommended, so the state is versioned):
+**Move bootstrap state into its bucket** (optional but recommended for a first bootstrap, so the state is versioned). **Warning: never do this, and never run Terraform in this directory with the old local state, for an environment that has been through the section 2.1 cutover (dev).** After that cutover the remote object `gs://<project>-tfstate/bootstrap/default.tfstate` is the source of truth, the local `terraform.tfstate` and any local backend config are stale, and `terraform init -migrate-state` with them can overwrite the newer remote state. The local path stays valid only for a first bootstrap of an environment with no remote state yet, such as prod:
 
 ```sh
 cat > backend_override.tf <<EOF
@@ -77,7 +77,275 @@ EOF
 terraform init -migrate-state      # answer yes
 ```
 
-Repeat sections 2 to 4 for `prod` when you promote (section 9); the dev apply of `infra/app` needs prod bootstrap first only if you set `prod_deployer_email`.
+Repeat section 2 (not 2.1, which is the dev-only cutover; prod bootstrap stays a manual owner step) and sections 3 and 4 for `prod` when you promote (section 9); the dev apply of `infra/app` needs prod bootstrap first only if you set `prod_deployer_email`.
+
+### 2.1 Dev identity cutover through the Bootstrap apply workflow (`bootstrap-dev`)
+
+Issue #137, epic #128. Sources: [ADR-012 bootstrap-apply-from-github-actions](../architecture/adr/ADR-012-bootstrap-apply-from-github-actions.md) (not the evaluation ADR-012 cited in 10.8), [bootstrap-apply-design.md](../architecture/bootstrap-apply-design.md) (sections 2.2 to 3, 5, 6 and 7, referred to below as "design"), [ADR-011](../architecture/adr/ADR-011-archibot-identity.md), `.github/workflows/bootstrap-apply.yml`.
+
+This section moves the **dev** Workload Identity provider from the slug-based condition to the numeric repository and owner IDs. You do it with the manually dispatched, approval-gated workflow **Bootstrap apply** (`bootstrap-apply.yml`), not with local Terraform. The local steps of section 2 stay valid for a first bootstrap and are the documented fallback (ADR-005); do not run Terraform locally as part of this cutover. **From the state upload (precondition 7) on, the remote object `gs://<project>-tfstate/bootstrap/default.tfstate` is the source of truth: the local state file (kept only as a backup) and any local backend config are stale and must never be migrated, re-uploaded or used with Terraform, because that could overwrite the newer remote state.** Prod is out of scope (design D1). Every command is for your own login (`gcloud auth login`, `gh auth login`). No agent creates or reads the key, the secrets or the billing account ID. The document uses `<PLACEHOLDERS>` only; never write a real key, billing account ID or secret into Git, an issue, a PR, a chat or a shell history you share.
+
+Shell variables for this section (extends section 0; run it in a shell with `ENV=dev`):
+
+```sh
+export P=dev-archibot                              # must equal project_id in infra/bootstrap/workflow/dev.vars.json
+export GH_REPO=issacamara/archibot
+export STATE_BUCKET="$P-tfstate"
+export RUNNER="bootstrap-runner@$P.iam.gserviceaccount.com"
+export RECORDED_SHA=<40-hex implementation merge commit recorded on issue #126>
+read -r -s BILLING_ACCOUNT_ID && export BILLING_ACCOUNT_ID   # type the ID, nothing is echoed; never paste it anywhere else
+```
+
+#### 2.1.1 Owner preconditions, in this order
+
+Complete each item and verify it before the next. The key (item 9) is created last.
+
+1. **Ruleset on `development`**: require a pull request, block force pushes and deletion, require the repository's required status checks, no bypass actors. Required approvals stay 0 because the sole author cannot approve their own PR (design 2.4 item 1). Create it in Settings, Rules, Rulesets. Verify (read only):
+   ```sh
+   gh api "repos/$GH_REPO/rulesets" --jq '.[] | {id, name, target, enforcement}'
+   gh api "repos/$GH_REPO/rulesets/<RULESET_ID>" --jq '{conditions, bypass_actors, rules: [.rules[].type]}'
+   ```
+   Expect `enforcement: active`, the `refs/heads/development` ref, `bypass_actors: []` and the rule types `pull_request`, `non_fast_forward`, `deletion` and `required_status_checks`.
+2. **CODEOWNERS present** with entries for `.github/workflows/**`, `infra/**`, `scripts/**` and `docs/architecture/adr/**` naming `issacamara`:
+   ```sh
+   gh api "repos/$GH_REPO/contents/.github/CODEOWNERS?ref=$RECORDED_SHA" --jq '.content' | base64 -d
+   ```
+3. **`development` frozen at the recorded SHA.** Record the implementation merge commit on issue #126 (the 40-character SHA of the `development` tip that contains the guard, the workflow, CODEOWNERS and this runbook). From now until decommission step 8, merge nothing else into `development` and do not relax the ruleset. A change needed during the cutover is a new implementation merge, a new recorded SHA and a restart from item 1. Check before every dispatch and every approval:
+   ```sh
+   [ "$(gh api "repos/$GH_REPO/commits/development" --jq .sha)" = "$RECORDED_SHA" ] && echo "development is at the recorded SHA" || echo "STOP: development moved"
+   ```
+4. **Environment `bootstrap-dev`**: required reviewer `issacamara`, prevent self-review **off** (accepted risk D2: the two approval prompts and your SHA comparison are the control), administrators may not bypass, deployment branches restricted to `development`. Create it in Settings, Environments, or:
+   ```sh
+   OWNER_USER_ID=$(gh api users/issacamara --jq .id)
+   gh api -X PUT "repos/$GH_REPO/environments/bootstrap-dev" --input - <<EOF
+   {"prevent_self_review": false, "can_admins_bypass": false,
+    "reviewers": [{"type": "User", "id": $OWNER_USER_ID}],
+    "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+   EOF
+   gh api -X POST "repos/$GH_REPO/environments/bootstrap-dev/deployment-branch-policies" -f name=development -f type=branch
+   gh api "repos/$GH_REPO/environments/bootstrap-dev" --jq '{can_admins_bypass, protection_rules, deployment_branch_policy}'
+   gh api "repos/$GH_REPO/environments/bootstrap-dev/deployment-branch-policies" --jq '.branch_policies[] | {name, type}'
+   ```
+   Expect one reviewer (`issacamara`), `prevent_self_review: false`, `can_admins_bypass: false` and exactly one branch policy `development`. Create no secret and no variable yet.
+5. **Default Actions token read-only** (repository setting):
+   ```sh
+   gh api -X PUT "repos/$GH_REPO/actions/permissions/workflow" -f default_workflow_permissions=read
+   gh api "repos/$GH_REPO/actions/permissions/workflow" --jq .default_workflow_permissions   # read
+   ```
+6. **Runner service account, created disabled, with conditioned grants and the billing role** (design 2.2). It is disabled until just before a dispatch and disabled again after each stage:
+   ```sh
+   gcloud iam service-accounts create bootstrap-runner --project="$P" --display-name="Bootstrap apply (temporary)"
+   gcloud iam service-accounts disable "$RUNNER" --project="$P"
+   EXPIRY=$(date -u -d '+24 hours' +%Y-%m-%dT%H:%M:%SZ)      # macOS: date -u -v+24H +%Y-%m-%dT%H:%M:%SZ
+   for ROLE in roles/serviceusage.serviceUsageAdmin roles/storage.admin roles/iam.workloadIdentityPoolAdmin \
+               roles/iam.serviceAccountAdmin roles/iam.roleAdmin roles/resourcemanager.projectIamAdmin; do
+     gcloud projects add-iam-policy-binding "$P" --member="serviceAccount:$RUNNER" --role="$ROLE" --quiet \
+       --condition="expression=request.time < timestamp('$EXPIRY'),title=bootstrap-runner-expiry,description=Expires 24 hours after the stage start"
+   done
+   gcloud billing accounts add-iam-policy-binding "$BILLING_ACCOUNT_ID" --member="serviceAccount:$RUNNER" --role="roles/billing.costsManager"
+   ```
+   Do not grant `roles/owner`, `roles/editor`, any Run, Firestore, Secret Manager, Artifact Registry or Cloud Tasks role, or any organization or folder role. `roles/billing.costsManager` (budget only) may not support conditions; the disabled account and its removal at decommission are the control. **The 24-hour clock starts at the grant**, and a stage (key, dispatch, both approvals) must finish inside it. Run the `EXPIRY` and `for` block again at the start of every stage (2.1.3 step 1); an expired condition leaves a dead binding that decommission step 5 removes. Verify (read only):
+   ```sh
+   gcloud iam service-accounts describe "$RUNNER" --project="$P" --format="value(disabled)"      # True
+   gcloud projects get-iam-policy "$P" --flatten="bindings[].members" --filter="bindings.members:serviceAccount:$RUNNER" \
+     --format="table(bindings.role, bindings.condition.title, bindings.condition.expression)"   # six roles, each with the expiry condition
+   ```
+   If the first real plan fails for a missing permission, add only the named role and record it on issue #126.
+7. **GATE: the local dev bootstrap state file must exist before the first dispatch.** Confirm the file from the original apply of section 2 (typically `$HOME/archivist-bootstrap-dev/terraform.tfstate`) and read it without Terraform:
+   ```sh
+   export STATE_FILE="$HOME/archivist-bootstrap-dev/terraform.tfstate"      # your actual path
+   ls -l "$STATE_FILE" && jq '{version, serial, resources: (.resources | length)}' "$STATE_FILE"
+   jq -r '.resources[] | "\(.type).\(.name)"' "$STATE_FILE" | sort      # expect the bucket, pool, provider, both service accounts, budget, role, APIs
+   ```
+   **If the file is lost or empty, STOP.** Do not create a key and do not dispatch. Recovery by `import` blocks is a separate reviewed decision (design section 5, and "Still open" item 2 in section 10 of `docs/architecture/bootstrap-apply-design.md`). Keep the local file as a backup; do not delete or edit it. Upload it once as an object (not a Terraform command), refusing to overwrite an existing remote state, and verify:
+   ```sh
+   gcloud storage ls "gs://$STATE_BUCKET/bootstrap/"                          # expect nothing yet; stop and investigate if default.tfstate exists
+   gcloud storage cp --no-clobber "$STATE_FILE" "gs://$STATE_BUCKET/bootstrap/default.tfstate"
+   gcloud storage hash --hex "$STATE_FILE" "gs://$STATE_BUCKET/bootstrap/default.tfstate"     # the md5 values must match
+   ```
+   The workflow also fails closed with "The bootstrap state object is absent" if the object is missing, and the guard fails if a plan wants to create the bucket, pool, provider or service accounts (an empty or wrong state).
+8. **Confirm `infra/bootstrap/workflow/dev.vars.json`** against your own tfvars and live values, then record the confirmation on issue #126:
+   ```sh
+   git show "$RECORDED_SHA:infra/bootstrap/workflow/dev.vars.json"        # project_id, environment, region, budget_amount, budget_currency
+   grep -E '^(project_id|environment|region|budget_amount|budget_currency)' "$HOME/archivist-bootstrap-dev/env/dev.tfvars"
+   ```
+   `project_id` must equal `$P`, which also fixes the state bucket (`<project_id>-tfstate`). A mismatch with live values shows as an unexpected update and fails the guard. Also decide and record the state bucket **soft delete** setting (design: not set by Terraform): check `gcloud storage buckets describe "gs://$STATE_BUCKET" --format="json(soft_delete_policy)"`. Soft-deleted copies of a stored plan (it holds the billing account ID, no credential) stay for the retention period and are readable by project `storage.admin` holders. Either accept the retention and record that, or ask for a reviewed Terraform change; do not change the bucket with `gcloud`, because the bucket is Terraform-managed and the post-apply drift check must exit 0.
+9. **Only then, per stage: enable the service account, create the key and the two environment secrets** (2.1.3 step 2).
+
+#### 2.1.2 What the workflow does (read before dispatching)
+
+`bootstrap-apply.yml` has three jobs, all `development` and `issacamara` only, concurrency group `bootstrap-dev`:
+
+| Job | Environment | What it does |
+| --- | --- | --- |
+| `preflight` | none, no secret | Fails unless `HEAD` equals the `expected_commit` input; runs the static checks and the guard unit tests; prints the tree ID of `infra/bootstrap` and the blob ID of `bootstrap-apply.yml` as audit values. |
+| `plan` | `bootstrap-dev` (approval 1) | Fails unless the state object exists, writes `backend_override.tf`, plans with `workflow/dev.vars.json`, runs the stage guard, stores the plan privately under `bootstrap-plans/` in the state bucket and prints the plan SHA-256 and creation time. |
+| `apply` | `bootstrap-dev` (approval 2) | Fetches the plan; fails unless its SHA-256 equals the plan job output and it is at most 24 hours old; re-runs the guard; applies the saved plan; deletes every generation of the stored plan; requires a post-apply `terraform plan -detailed-exitcode` of 0. |
+
+Inputs: `stage` (`identity-add` or `identity-prune`) and `expected_commit` (the 40-character SHA recorded on issue #126). **`preflight` lives in the workflow file a bad merge would edit, so it only stops accidental drift. The real control is you comparing the commit SHA on each approval prompt with the recorded SHA.** A run whose SHA differs is rejected, not approved.
+
+#### 2.1.3 Stage procedure (run for `identity-add`, verify, then for `identity-prune`)
+
+1. **Window start.** Check that `development` is still at the recorded SHA (item 3). Re-run the conditioned grants of item 6 so the 24-hour condition starts now. Confirm nothing is running or waiting:
+   ```sh
+   for S in in_progress queued waiting; do gh run list --repo "$GH_REPO" --workflow bootstrap-apply.yml --status "$S"; done
+   ```
+2. **Enable, key, secrets.** One key per stage; the key file exists only briefly and is never opened or printed:
+   ```sh
+   gcloud iam service-accounts enable "$RUNNER" --project="$P"
+   KEY_DIR=$(mktemp -d); KEY_FILE="$KEY_DIR/key.json"
+   (umask 077; gcloud iam service-accounts keys create "$KEY_FILE" --iam-account="$RUNNER" --project="$P")
+   gh secret set BOOTSTRAP_SA_KEY --env bootstrap-dev --repo "$GH_REPO" < "$KEY_FILE"
+   printf '%s' "$BILLING_ACCOUNT_ID" | gh secret set BOOTSTRAP_BILLING_ACCOUNT_ID --env bootstrap-dev --repo "$GH_REPO"
+   shred -u "$KEY_FILE" 2>/dev/null || rm -f "$KEY_FILE"; rmdir "$KEY_DIR"
+   gh secret list --env bootstrap-dev --repo "$GH_REPO"                       # names and dates only
+   gcloud iam service-accounts keys list --iam-account="$RUNNER" --project="$P" --managed-by=user   # exactly one key
+   ```
+3. **Dispatch.** Set `STAGE` to the stage you are running now (`identity-add` first, `identity-prune` only after `identity-add` is verified). Record the newest existing run before dispatching, then wait for a new run, so the second stage never picks up the first stage's finished run:
+   ```sh
+   export STAGE=identity-add            # later: export STAGE=identity-prune
+   PREV_ID=$(gh run list --repo "$GH_REPO" --workflow bootstrap-apply.yml --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // 0')
+   gh workflow run bootstrap-apply.yml --repo "$GH_REPO" --ref development -f stage="$STAGE" -f expected_commit="$RECORDED_SHA"
+   wait_new_run() {                      # up to 24 tries, 5 s apart (2 minutes)
+     local id
+     for _ in $(seq 24); do
+       sleep 5
+       id=$(gh run list --repo "$GH_REPO" --workflow bootstrap-apply.yml --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // 0')
+       if [ "${id:-0}" -gt "$PREV_ID" ]; then echo "$id"; return 0; fi
+     done
+     echo "STOP: no new run appeared. Check that the dispatch succeeded, the ref and that the workflow is enabled. Do not approve anything." >&2
+     return 1
+   }
+   RUN_ID=$(wait_new_run) \
+     && gh run view "$RUN_ID" --repo "$GH_REPO" --json databaseId,headSha,createdAt,status --jq . \
+     && { [ "$(gh run view "$RUN_ID" --repo "$GH_REPO" --json headSha --jq .headSha)" = "$RECORDED_SHA" ] \
+          && echo "run head equals the recorded SHA" || { echo "STOP: wrong head SHA, do not approve"; false; }; } \
+     && gh run watch "$RUN_ID" --repo "$GH_REPO"
+   ```
+   Check that `createdAt` is just after your dispatch (residual race: if another dispatch happens in the same seconds the id test can pick it; `createdAt`, the head SHA check and the approval prompt are the guard). If any line prints STOP, do not continue. Expected: `preflight` succeeds and prints `commit: HEAD equals expected_commit`; then the run waits at `plan` for approval 1.
+4. **Approval 1 (`plan`).** Before approving, compare the commit SHA shown on the "Review pending deployments" prompt, and the run's head SHA, with the recorded one, and compare the preflight audit values with GitHub:
+   ```sh
+   gh run view "$RUN_ID" --repo "$GH_REPO" --json headSha,headBranch,event --jq .   # headSha equals $RECORDED_SHA, branch development
+   gh api "repos/$GH_REPO/git/trees/$RECORDED_SHA:infra/bootstrap" --jq .sha      # equals the preflight "audit tree" value
+   gh api "repos/$GH_REPO/contents/.github/workflows/bootstrap-apply.yml?ref=$RECORDED_SHA" --jq .sha   # equals the "audit blob" value
+   ```
+   Reject (do not approve) on any difference. Approve in the run page.
+5. **Plan review.** After the `plan` job, read its summary: the guard table must match the expected set of the stage and nothing else. `identity-add`: provider update (ID-based condition and the two ID mappings, legacy mappings retained), creation of `deployer_wif_by_id` and `planner_wif_by_id`, the `moved` renames of the legacy members, creation of `google_project_iam_member.deployer["roles/cloudtasks.queueAdmin"]`, an update of `planner_extra` (only `cloudtasks.queues.getIamPolicy`, if live lacks it) and an update of the state bucket limited to the lifecycle rule; no delete. `identity-prune`: the only deletes are `deployer_wif[0]` and `planner_wif[0]`, and the only provider update removes `attribute.repository` and `attribute.repository_ref`. Note the plan SHA-256 and creation time. A guard rejection stores and applies nothing (2.1.4).
+6. **Approval 2 (`apply`).** Within 24 hours of the plan, repeat the SHA comparison of step 4 on the second prompt (the apply job fails closed on a plan older than 24 hours; re-run the plan job). Approve.
+7. **Result.** `apply` is green and its summary shows "Post-apply drift check passed (exit 0)." plus the guard table. Confirm the stored plan is gone (verification table, "Plan removal").
+8. **Close the stage immediately**, whether it succeeded or failed (design 3, "Deletion", per stage):
+   ```sh
+   gcloud iam service-accounts disable "$RUNNER" --project="$P"
+   gcloud iam service-accounts keys list --iam-account="$RUNNER" --project="$P" --managed-by=user --format="value(name)"
+   gcloud iam service-accounts keys delete <KEY_ID> --iam-account="$RUNNER" --project="$P"      # KEY_ID is the last path segment of the listed name
+   gh secret delete BOOTSTRAP_SA_KEY --env bootstrap-dev --repo "$GH_REPO"
+   gcloud iam service-accounts keys list --iam-account="$RUNNER" --project="$P" --managed-by=user  # none
+   ```
+   `BOOTSTRAP_BILLING_ACCOUNT_ID` is not a credential and may stay until decommission step 2; the runner's conditioned grants expire by themselves. A retried or second stage gets a new key, new conditions (step 1) and a new secret.
+9. **Verify** with the table in 2.1.5 and record the evidence on issue #126. Do not start `identity-prune` before `identity-add` is verified (allow IAM propagation time). **Before dispatching `identity-prune`:** after the repository rename the slug-based members and mappings can never match a token of `issacamara/archibot`, so re-running `identity-add` after a prune restores no working access; `identity-add` has no real rollback beyond a forward fix by a reviewed PR and a new dispatch. Prune only when the ID-based access is verified.
+
+#### 2.1.4 Failure handling and rollback (design 7)
+
+| Situation | Handling |
+| --- | --- |
+| Guard rejects the plan | Nothing is stored or applied. Fix through a PR (a new implementation SHA, so a new recorded SHA and a restart from precondition 3). Close the stage (step 8). |
+| Plan differs from what was reviewed | Apply fails before any change (hash mismatch or Terraform stale plan). Re-run the plan job, review again. Never an automatic re-plan. |
+| Apply fails or is cancelled midway | Terraform has written completed resources to state. **Do not retry the apply job.** Release the lock only if no run is active (below), dispatch a new plan job for the same stage, review the remaining delta, then apply. The stored plan stays for diagnosis (the lifecycle backstop removes it in about 2 days). |
+| IAM propagation delay | Wait and re-verify; do not prune until `identity-add` is verified. |
+| Authentication worse after a stage | Pause. After the repository rename the slug-based members and mappings can never match a token of `issacamara/archibot`, so re-running `identity-add` after a prune restores no working access. `identity-prune` removes only non-functional grants. `identity-add` has no real rollback beyond a forward fix of the ID-based condition and members by a reviewed PR and a new dispatch. The before values in the plan summary and the state object versions are diagnostic evidence only. |
+| State corrupted or wrong | Restore an older object generation only as a last resort (owner action), then plan afresh and reconcile live IAM; restoring without reverting live IAM creates drift. |
+| Key lost, leaked or expired | Leak response below; new key, replace the secret, re-dispatch. |
+| A run died holding the lock | Confirm no run is active, then release the lock and record it on issue #126: |
+
+```sh
+for S in in_progress queued waiting; do gh run list --repo "$GH_REPO" --workflow bootstrap-apply.yml --status "$S"; done   # all empty
+gcloud storage ls "gs://$STATE_BUCKET/bootstrap/default.tflock"
+gcloud storage rm "gs://$STATE_BUCKET/bootstrap/default.tflock"
+```
+
+**Leak response** (key, secret or billing ID exposed, or a run that should not have happened). In this order, speed first:
+
+1. Disable the service account: `gcloud iam service-accounts disable "$RUNNER" --project="$P"`.
+2. Delete the key (list with `--managed-by=user`, delete with `keys delete`, as in 2.1.3 step 8).
+3. Delete the environment secrets: `gh secret delete BOOTSTRAP_SA_KEY --env bootstrap-dev --repo "$GH_REPO"` and the same for `BOOTSTRAP_BILLING_ACCOUNT_ID`.
+4. Cancel running runs: `gh run list --repo "$GH_REPO" --workflow bootstrap-apply.yml --status in_progress`, then `gh run cancel <RUN_ID> --repo "$GH_REPO"` for each (also `queued` and `waiting`).
+5. Read Cloud Audit Logs admin activity for the principal and compare project IAM, the provider and the bucket IAM with the last reviewed plan:
+   ```sh
+   gcloud logging read "protoPayload.authenticationInfo.principalEmail=\"$RUNNER\" AND logName=\"projects/$P/logs/cloudaudit.googleapis.com%2Factivity\"" \
+     --project="$P" --freshness=7d --format="table(timestamp, protoPayload.methodName, protoPayload.resourceName)"
+   gcloud projects get-iam-policy "$P"
+   gcloud storage buckets get-iam-policy "gs://$STATE_BUCKET"
+   gcloud billing accounts get-iam-policy "$BILLING_ACCOUNT_ID"
+   ```
+   and the provider (2.1.5, "Provider state").
+6. Revert unexpected changes through a reviewed plan (a new dispatch after a PR) or the console as the owner.
+7. Record what happened and when on issue #126. Create a new key only after the cause is understood.
+
+#### 2.1.5 Verification (design 6)
+
+Run a baseline before `identity-add` and the table after each stage. Evidence goes on issue #126.
+
+| Check | Pass condition and command |
+| --- | --- |
+| Pre-approval hashes | `preflight` hashes equal those of the approved implementation merge commit (2.1.3 step 4 commands). |
+| Plan review | The guard table matches the stage's expected set (2.1.3 step 5); the plan SHA-256 in the plan summary is the one the apply job checked (apply fails otherwise). |
+| Post-apply drift | The apply job summary shows "Post-apply drift check passed (exit 0)." (`terraform plan -detailed-exitcode` exited 0). |
+| Provider state | Live provider shows the exact ID-based condition; after `identity-prune`, no slug mappings (non-secret fields only): see below. |
+| Verify deployer identity | After each stage: `gh workflow run verify-deployer-identity.yml --repo "$GH_REPO" --ref development -f environment=dev`; require an executed and successful `verify` job. |
+| Deploy dev auth | A `Deploy dev` run (dispatch `gh workflow run deploy-dev.yml --repo "$GH_REPO" --ref development`, or the next run after the freeze) reaches a green `google-github-actions/auth` step. |
+| Planner and deployer paths | A same-repository PR touching `infra/**` gets a successful `plan-dev` (do not merge it during the freeze); `Deploy dev` still reads and writes the `app/` state. |
+| queueAdmin sufficiency | `gcloud projects get-iam-policy "$P" --flatten="bindings[].members" --filter="bindings.role=roles/cloudtasks.queueAdmin AND bindings.members:serviceAccount:deployer@$P.iam.gserviceaccount.com" --format="value(bindings.role)"` prints the role after `identity-add`; a real dev `Deploy dev` plan and apply of `infra/app` then creates and reads the Cloud Tasks queue and its IAM without permission errors and with exit 0 drift. A missing permission is named and handled as a change request. |
+| Negative checks | Tokens from another repository, another owner or the wrong branch are rejected (ADR-011 migration step 3 and AC-2 negative claim and ref checks). |
+| Plan removal | `gcloud storage ls --all-versions "gs://$STATE_BUCKET/bootstrap-plans/**"` fails with "matched no objects" (no live or noncurrent plan object remains). |
+| Decommission | See 2.1.6. |
+
+Provider state (read only). Take the pool and provider from the repository variable instead of guessing:
+
+```sh
+WIF=$(gh variable get DEV_GCP_WIF_PROVIDER --repo "$GH_REPO")   # projects/<NUMBER>/locations/global/workloadIdentityPools/<POOL>/providers/<PROVIDER>
+POOL=$(printf '%s' "$WIF" | sed -n 's#.*/workloadIdentityPools/\([^/]*\)/providers/.*#\1#p'); PROVIDER=${WIF##*/}
+gh api "repos/$GH_REPO" --jq '"repository_id=\(.id) owner_id=\(.owner.id)"'
+gcloud iam workload-identity-pools providers describe "$PROVIDER" --workload-identity-pool="$POOL" --location=global --project="$P" \
+  --format="yaml(attributeCondition, attributeMapping)"
+```
+
+Expected condition: `assertion.repository_id == "<REPOSITORY_ID>" && assertion.repository_owner_id == "<OWNER_ID>"`. After `identity-add` the mapping keeps the legacy `attribute.repository` and `attribute.repository_ref` plus the two ID mappings; after `identity-prune` neither legacy key is present.
+
+#### 2.1.6 Decommission checklist (design 3, "Deletion")
+
+After the last stage and its verification, in order:
+
+1. Delete any remaining key and verify that only system-managed keys remain: `gcloud iam service-accounts keys list --iam-account="$RUNNER" --project="$P" --managed-by=user` prints nothing (and `--managed-by=system` shows what Google manages).
+2. Delete the environment secrets: `gh secret delete BOOTSTRAP_SA_KEY --env bootstrap-dev --repo "$GH_REPO"` and `gh secret delete BOOTSTRAP_BILLING_ACCOUNT_ID --env bootstrap-dev --repo "$GH_REPO"`; `gh secret list --env bootstrap-dev --repo "$GH_REPO"` shows none.
+3. Remove the runner's billing-account binding and verify it:
+   ```sh
+   gcloud billing accounts remove-iam-policy-binding "$BILLING_ACCOUNT_ID" --member="serviceAccount:$RUNNER" --role="roles/billing.costsManager"
+   gcloud billing accounts get-iam-policy "$BILLING_ACCOUNT_ID" --flatten="bindings[].members" --filter="bindings.members:bootstrap-runner" --format="value(bindings.role)"   # empty
+   ```
+4. Delete the service account: `gcloud iam service-accounts delete "$RUNNER" --project="$P"`.
+5. List the project IAM policy and remove the dangling `deleted:serviceAccount:bootstrap-runner...` members and every expired conditioned binding left by the stages:
+   ```sh
+   gcloud projects get-iam-policy "$P" --flatten="bindings[].members" --filter="bindings.members:bootstrap-runner" --format="table(bindings.role, bindings.members, bindings.condition.title)"
+   gcloud projects remove-iam-policy-binding "$P" --member="deleted:serviceAccount:bootstrap-runner@$P.iam.gserviceaccount.com?uid=<UID>" --role="<ROLE>" --all
+   ```
+   Repeat for each of the six roles; if your `gcloud` lacks `--all`, pass the exact `--condition` shown by the listing. Re-run the first command until it prints nothing.
+6. Delete the environment and verify: `gh api -X DELETE "repos/$GH_REPO/environments/bootstrap-dev"`, then `gh api "repos/$GH_REPO/environments/bootstrap-dev"` returns 404.
+7. Merge a PR that removes `.github/workflows/bootstrap-apply.yml`, `infra/bootstrap/workflow/` and `infra/bootstrap/guard/` (decision D4), together with what depends on them (the repository checks and tests for them, and the references to them in README and this section), with its own exact-head merge decision. It is the only merge allowed while `development` is frozen.
+8. Record the time of every step on issue #126 (`gh issue comment 126 --repo "$GH_REPO" --body "<times>"`). The freeze on `development` ends here.
+
+#### 2.1.7 First-real-run confirmations (QA on #135 and #142, for #138)
+
+Confirm and record each on the first real run, reading the run with `RUN_ID`:
+
+| Confirmation | How |
+| --- | --- |
+| No key file remains after the run | In each job the `Post Authenticate with the bootstrap runner key` step and `Remove Terraform output, the plan files and the key` succeeded: `gh run view "$RUN_ID" --repo "$GH_REPO" --json jobs --jq '.jobs[] \| {name, steps: [.steps[] \| select(.name \| test("Post\|Remove")) \| {name, conclusion}]}'`. |
+| gcloud uses the exported credential file | The `plan` job's state-object check and plan upload succeed (the job has no other credential), and the audit log query of the leak response step 5 shows the runner principal for the apply. |
+| The "matched no objects" delete-check text | The `Delete every generation of the stored plan` step is green, and the manual check in the verification table prints "matched no objects". |
+| The public log and summary contain no billing ID or key fields | `gh run view "$RUN_ID" --repo "$GH_REPO" --log \| grep -c -F -- "$BILLING_ACCOUNT_ID"` and `... \| grep -c -E 'private_key\|client_email\|"type": *"service_account"'` both print 0; read each job summary for the same. |
+| Both approval prompts show the expected commit | Recorded per 2.1.3 steps 4 and 6 (`headSha` equals `$RECORDED_SHA`). |
+| The live bucket has the 24 hour `bootstrap-plans/` lifecycle rule | `gcloud storage buckets describe "gs://$STATE_BUCKET" --format=json \| jq '.lifecycle_config // .lifecycle'` shows a Delete rule of age 1 and one of 1 day since noncurrent, both for prefix `bootstrap-plans/`, and the original 30 day rule unchanged. |
+| Soft delete setting accepted or set | The decision of precondition 8, recorded on issue #126. |
 
 ## 3. Repository variables
 
@@ -485,4 +753,5 @@ Commit `bfb6ce9` (tip of `epic/5`) unless stated; sections 9, 11 and 13 item 10 
 | Hotfix dispatch, `HEAD^{tree}` check, third parent, `verified-<sha>` tag and lookup (sections 9 and 11) | issue #43 PR: `.github/workflows/deploy-prod.yml` (`hotfix_commit` input, steps `dev`, `hotfixcheck`, `devdigest`, `hotfix`), `.github/workflows/deploy-dev.yml` (steps `verified`, `job`), `scripts/deploy_prod.py` (`dev_commit`, `hotfix_commit`) |
 | Gemini quota reset 08:00 UTC and 300 s cap | `archivist/models.py` (`RETRY_AFTER_CAP_S`, reset at 08:00 UTC); on `epic/5` |
 | Vertex gap | `archivist/models.py` `from_env`; follow-up issue #40 |
+| Dev identity cutover through the Bootstrap apply workflow (section 2.1) | `docs/architecture/bootstrap-apply-design.md` sections 2.2 to 3, 5, 6, 7; `docs/architecture/adr/ADR-012-bootstrap-apply-from-github-actions.md`; `.github/workflows/bootstrap-apply.yml` on `epic/128` at 10f9232 (inputs `stage`, `expected_commit`; jobs `preflight`, `plan`, `apply`; environment `bootstrap-dev`; secrets `BOOTSTRAP_SA_KEY`, `BOOTSTRAP_BILLING_ACCOUNT_ID`); `infra/bootstrap/workflow/dev.vars.json`. Not exercised against real GCP (issue #138). |
 | Not verifiable offline | The `(live run #24)` items and section 13 |

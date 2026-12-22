@@ -1,18 +1,18 @@
 mock_provider "google" {
   override_resource {
     override_during = plan
-    target = google_iam_workload_identity_pool.github
-    values = { name = "projects/123/locations/global/workloadIdentityPools/github" }
+    target          = google_iam_workload_identity_pool.github
+    values          = { name = "projects/123/locations/global/workloadIdentityPools/github" }
   }
   override_resource {
     override_during = plan
-    target = google_service_account.deployer
-    values = { name = "projects/test-project/serviceAccounts/deployer@test-project.iam.gserviceaccount.com" }
+    target          = google_service_account.deployer
+    values          = { name = "projects/test-project/serviceAccounts/deployer@test-project.iam.gserviceaccount.com" }
   }
   override_resource {
     override_during = plan
-    target = google_service_account.planner
-    values = { name = "projects/test-project/serviceAccounts/planner@test-project.iam.gserviceaccount.com" }
+    target          = google_service_account.planner
+    values          = { name = "projects/test-project/serviceAccounts/planner@test-project.iam.gserviceaccount.com" }
   }
 }
 

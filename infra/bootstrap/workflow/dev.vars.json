@@ -1,0 +1,7 @@
+{
+  "project_id": "dev-archibot",
+  "environment": "dev",
+  "region": "europe-west1",
+  "budget_amount": 5,
+  "budget_currency": "EUR"
+}

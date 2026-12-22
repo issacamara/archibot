@@ -34,7 +34,6 @@ DYNAMIC_SECRETS = re.compile(
 )
 # Whole-context use of `secrets` inside an expression: `${{ secrets }}`, `toJSON((secrets))`,
 # `format('{0}', secrets)`. Only `secrets.NAME` and `secrets['literal']` name a single secret.
-EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 STRING_LITERAL = re.compile(r"'(?:[^']|'')*'")
 WHOLE_SECRETS = re.compile(
     r"(?<![\w.\-])secrets\b(?!\s*\.\s*[A-Za-z_]\w*)(?!\s*\[\s*'')", re.IGNORECASE
@@ -112,8 +111,43 @@ def _walk_strings(node):
         yield node
 
 
+def scan_expressions(text):
+    """Return (bodies, terminated) for every `${{ ... }}` in text.
+
+    A single-quoted string literal (with `''` as an escaped quote) is skipped, so a `}}` inside a literal does
+    not end the expression. An expression that never closes sets terminated False (callers fail closed).
+    """
+    bodies, terminated, pos = [], True, 0
+    while True:
+        start = text.find("${{", pos)
+        if start < 0:
+            return bodies, terminated
+        i = start + 3
+        in_literal = False
+        end = None
+        while i < len(text):
+            ch = text[i]
+            if in_literal:
+                if ch == "'":
+                    if text[i + 1 : i + 2] == "'":
+                        i += 1
+                    else:
+                        in_literal = False
+            elif ch == "'":
+                in_literal = True
+            elif text.startswith("}}", i):
+                end = i
+                break
+            i += 1
+        if end is None:
+            bodies.append(text[start + 3 :])
+            return bodies, False
+        bodies.append(text[start + 3 : end])
+        pos = end + 2
+
+
 def _walk_expressions(node, key=None):
-    """Yield every expression body: inside `${{ }}` of any string, or the whole value of an `if:`."""
+    """Yield (body, terminated) for each expression: inside `${{ }}` of any string, or a whole `if:` value."""
     if isinstance(node, dict):
         for k, value in node.items():
             yield from _walk_expressions(value, k)
@@ -121,18 +155,29 @@ def _walk_expressions(node, key=None):
         for item in node:
             yield from _walk_expressions(item, key)
     elif isinstance(node, str):
-        found = EXPRESSION.findall(node)
-        yield from found
-        if key == "if" and not found:
-            yield node
+        bodies, terminated = scan_expressions(node)
+        for body in bodies:
+            yield body, terminated
+        if key == "if" and not bodies:
+            yield node, True
 
 
-def _uses_whole_secrets_context(doc):
-    for body in _walk_expressions(doc):
+def expression_problems(doc):
+    """Return messages for unparsable expressions and whole or dynamic access to the secrets context."""
+    problems = []
+    for body, terminated in _walk_expressions(doc):
+        if not terminated:
+            problems.append("unterminated ${{ expression (failing closed)")
+            continue
         # Literals are blanked so `secrets` inside a string, and the name in secrets['NAME'], do not matter.
-        if WHOLE_SECRETS.search(STRING_LITERAL.sub("''", body)):
-            return True
-    return False
+        blanked = STRING_LITERAL.sub("''", body)
+        if WHOLE_SECRETS.search(blanked):
+            problems.append(
+                "whole-context access to secrets is not allowed (name each secret)"
+            )
+        elif DYNAMIC_SECRETS.search(blanked):
+            problems.append("dynamic access to the secrets context is not allowed")
+    return sorted(set(problems))
 
 
 def _walk_secret_maps(node):
@@ -215,10 +260,7 @@ def check_document(path, doc, *, is_action=False):
     if not is_action:
         _check_environments(path, doc, problems)
         _check_callers(path, doc, problems)
-    if _uses_whole_secrets_context(doc):
-        problems.append(
-            f"{path}: whole-context access to secrets is not allowed (name each secret)"
-        )
+    problems.extend(f"{path}: {msg}" for msg in expression_problems(doc))
     if is_apply:
         if triggers(doc) != {"workflow_dispatch"}:
             found = ", ".join(sorted(triggers(doc))) or "none"

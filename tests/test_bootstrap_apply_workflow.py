@@ -6,6 +6,7 @@ must produce none; mutated copies must each produce the matching message. The wo
 no key, secret or network access is needed.
 """
 
+import copy
 import re
 import sys
 from pathlib import Path
@@ -444,7 +445,7 @@ def analyze(text):  # noqa: C901, PLR0912, PLR0915 - one flat list of independen
                     f"AC-6 job {name} runs terraform without redirecting its output to a file: {ln[:60]}"
                 )
             if re.search(
-                r"\b(cat|tail|head|less|grep)\b[^|;&]*\$WORK/[\w.-]*\.(log|err|json|tfplan)",
+                r"\b(cat|tail|head|less|grep(?! -q))\b[^|;&]*\$WORK/[\w.-]*\.(log|err|json|tfplan)",
                 ln,
             ) and ("GITHUB_STEP_SUMMARY" not in ln or "guard-summary.md" not in ln):
                 v.append(f"AC-6 job {name} prints a work file to the log: {ln[:60]}")
@@ -487,6 +488,107 @@ def analyze(text):  # noqa: C901, PLR0912, PLR0915 - one flat list of independen
             v.append(
                 f"AC-6 job {name} auth does not use credentials_json from the environment secret"
             )
+
+    # Finding 2: exact secret placement, exact checks, no neutering, exact action set, no env writes
+    san = copy.deepcopy(doc)
+    designed = {"plan": "Plan the stage", "apply": "Require no drift"}
+    for jname, sname in designed.items():
+        for step in (san.get("jobs", {}).get(jname) or {}).get("steps", []):
+            w = step.get("with") or {}
+            if (
+                str(step.get("uses", "")).startswith("google-github-actions/auth@")
+                and w.get("credentials_json") == "${{ secrets.BOOTSTRAP_SA_KEY }}"
+            ):
+                w["credentials_json"] = "X"
+            e = step.get("env") or {}
+            if step.get("name", "").startswith(sname) and (
+                e.get("TF_VAR_billing_account_id")
+                == "${{ secrets.BOOTSTRAP_BILLING_ACCOUNT_ID }}"
+            ):
+                e["TF_VAR_billing_account_id"] = "X"
+    if re.search(r"\bsecrets\b", yaml.safe_dump(san), re.IGNORECASE):
+        v.append(
+            "AC-3 secrets are used outside the auth credentials_json input and the TF_VAR_billing_account_id env of the plan and drift steps"
+        )
+    for name, job in jobs.items():
+        for step in steps_of(job):
+            if "continue-on-error" in step or "continue-on-error" in job:
+                v.append(f"AC-5 job {name} uses continue-on-error")
+            if "if" in step and step is not steps_of(job)[-1]:
+                v.append(f"AC-5 job {name} step {step.get('name')!r} is conditional")
+    if re.search(r"continue-on-error", text):
+        v.append("AC-5 continue-on-error appears in the workflow")
+    if re.search(r"\|\|\s*(true|:|exit\s+0)\b", text):
+        v.append("AC-5 a command failure is swallowed with || true")
+    fetch2 = find_step(jobs.get("apply", {}), "Fetch the plan")
+    if fetch2:
+        body2 = fetch2["run"]
+        if not re.search(
+            r'actual=\$\(sha256sum "\$WORK/plan\.tfplan" \| cut -d\' \' -f1\)\n\s*if \[ "\$actual" != "\$PLAN_SHA256" \]; then\n[^\n]*\n\s*exit 1\n\s*fi',
+            body2,
+        ):
+            v.append("AC-5 apply hash comparison is not the exact fail-closed check")
+        if (
+            'if [ "$age" -lt 0 ] || [ "$age" -gt 86400 ]; then' not in body2
+            or not re.search(r"-gt 86400 \]; then\n[^\n]*\n\s*exit 1\n\s*fi", body2)
+        ):
+            v.append(
+                "AC-5 apply age check is not exactly 86400 seconds and fail-closed"
+            )
+    dl2 = find_step(jobs.get("apply", {}), "Delete every generation")
+    if dl2 and (
+        'if [ "$ls_rc" -eq 0 ] || ! grep -q "matched no objects" "$WORK/verify-delete.log"; then'
+        not in dl2["run"]
+    ):
+        v.append("AC-5 plan deletion check does not fail closed on a failed listing")
+    if store and "Commit:" not in store["run"]:
+        v.append("AC-5 plan summary does not include the commit")
+    ap2 = find_step(jobs.get("apply", {}), "Apply the saved plan")
+    if ap2 and "dispatch a new plan job" not in ap2["run"]:
+        v.append("AC-5 apply failure message does not name the next step")
+    for _name, _step, body in run_bodies(doc):
+        if re.search(r"billing", body, re.IGNORECASE):
+            v.append("AC-3 the billing account is referenced in a run body")
+        for m in re.finditer(r"(?<![\w-])-var(?![-\w])[= ]\s*\"?([A-Za-z_]\w*)", body):
+            if m.group(1) != "retain_legacy_github_bindings":
+                v.append(
+                    f"AC-3 a -var other than retain_legacy_github_bindings is used: {m.group(1)}"
+                )
+        for m in re.finditer(r"-var-file=(\S+)", body):
+            if m.group(1) != "workflow/dev.vars.json":
+                v.append("AC-4 a -var-file other than workflow/dev.vars.json is used")
+    allowed_actions = {
+        "actions/checkout",
+        "google-github-actions/auth",
+        "hashicorp/setup-terraform",
+    }
+    for name, job in jobs.items():
+        if "uses" in job:
+            v.append(f"AC-2 job {name} calls a reusable workflow")
+        for step in steps_of(job):
+            if (
+                "uses" in step
+                and str(step["uses"]).split("@")[0] not in allowed_actions
+            ):
+                v.append(
+                    f"AC-2 job {name} uses an uncommissioned action {step['uses']}"
+                )
+    if re.search(r"GITHUB_ENV|GITHUB_PATH", text):
+        v.append("AC-2 the workflow writes to GITHUB_ENV or GITHUB_PATH")
+    expected_outputs = {
+        "vars": {"bucket", "retain"},
+        "store": {"plan_sha256", "plan_created_epoch", "plan_prefix"},
+    }
+    for name, step, body in run_bodies(doc):
+        if "GITHUB_OUTPUT" in body:
+            keys = set(re.findall(r'echo "(\w+)=', body))
+            if (
+                step.get("id") not in expected_outputs
+                or keys != expected_outputs[step.get("id")]
+            ):
+                v.append(
+                    f"AC-2 job {name} step {step.get('name')!r} writes undesigned step outputs"
+                )
     return v
 
 
@@ -834,6 +936,176 @@ MUTATIONS = {
     "shell tracing": (
         lambda t: mutate(t, "set -euo pipefail", "set -euxo pipefail", 1),
         "tracing",
+    ),
+    "secret in job-level env": (
+        lambda t: mutate(
+            t,
+            "    environment: bootstrap-dev\n",
+            "    environment: bootstrap-dev\n    env:\n      K: ${{ secrets.BOOTSTRAP_SA_KEY }}\n",
+        ),
+        "secrets are used outside",
+    ),
+    "secret in workflow-level env": (
+        lambda t: mutate(
+            t,
+            "permissions: {}\n",
+            "permissions: {}\n\nenv:\n  K: ${{ secrets.BOOTSTRAP_BILLING_ACCOUNT_ID }}\n",
+        ),
+        "secrets are used outside",
+    ),
+    "secret in another step env": (
+        lambda t: mutate(
+            t,
+            "      - name: Run the stage guard\n        env:\n",
+            "      - name: Run the stage guard\n        env:\n          K: ${{ secrets.BOOTSTRAP_SA_KEY }}\n",
+        ),
+        "secrets are used outside",
+    ),
+    "hash comparison neutered": (
+        lambda t: mutate(
+            t, 'if [ "$actual" != "$PLAN_SHA256" ]; then', "if false; then"
+        ),
+        "hash comparison",
+    ),
+    "hash comparison inverted": (
+        lambda t: mutate(
+            t,
+            'if [ "$actual" != "$PLAN_SHA256" ]; then',
+            'if [ "$actual" = "$PLAN_SHA256" ]; then',
+        ),
+        "hash comparison",
+    ),
+    "hash step conditional": (
+        lambda t: mutate(
+            t,
+            "      - name: Fetch the plan and verify its hash and age from the job outputs\n",
+            "      - name: Fetch the plan and verify its hash and age from the job outputs\n        if: false\n",
+        ),
+        "is conditional",
+    ),
+    "continue-on-error on drift": (
+        lambda t: mutate(
+            t,
+            "      - name: Require no drift after the apply\n",
+            "      - name: Require no drift after the apply\n        continue-on-error: true\n",
+        ),
+        "continue-on-error",
+    ),
+    "continue-on-error on apply job": (
+        lambda t: mutate(
+            t,
+            "    timeout-minutes: 60\n",
+            "    timeout-minutes: 60\n    continue-on-error: true\n",
+        ),
+        "continue-on-error",
+    ),
+    "drift swallowed with true": (
+        lambda t: mutate(
+            t,
+            '|| rc=$?\n          if [ "$rc" -ne 0 ]; then\n            echo "::error::The post-apply',
+            '|| rc=$? || true\n          if [ "$rc" -ne 0 ]; then\n            echo "::error::The post-apply',
+        ),
+        "|| true",
+    ),
+    "apply swallowed with true": (
+        lambda t: mutate(
+            t,
+            '"$WORK/plan.tfplan") > "$WORK/apply.log" 2>&1; then',
+            '"$WORK/plan.tfplan") > "$WORK/apply.log" 2>&1 || true; then',
+        ),
+        "|| true",
+    ),
+    "guard swallowed with true": (
+        lambda t: mutate(
+            t,
+            '> "$WORK/guard-summary.md" 2> "$WORK/guard.err" || rc=$?',
+            '> "$WORK/guard-summary.md" 2> "$WORK/guard.err" || true',
+        ),
+        "|| true",
+    ),
+    "age limit widened": (
+        lambda t: mutate(t, "86400", "604800"),
+        "86400",
+    ),
+    "billing id through -var": (
+        lambda t: mutate(
+            t,
+            "              -var-file=workflow/dev.vars.json \\\n",
+            '              -var-file=workflow/dev.vars.json \\\n              -var "billing_account_id=${TF_VAR_billing_account_id}" \\\n',
+        ),
+        "-var other than",
+    ),
+    "billing secret in run body": (
+        lambda t: mutate(
+            t,
+            'echo "bucket=${project_id}-tfstate"',
+            'echo "bucket=${project_id}-tfstate"; echo "$BILLING"',
+        ),
+        "billing",
+    ),
+    "actions/cache added": (
+        lambda t: mutate(
+            t,
+            "      - name: Check out the dispatched commit\n",
+            "      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.0.0\n        with:\n          path: x\n          key: y\n      - name: Check out the dispatched commit\n",
+        ),
+        "uncommissioned action",
+    ),
+    "setup-gcloud added": (
+        lambda t: mutate(
+            t,
+            "      - name: Check out the dispatched commit\n",
+            "      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1\n      - name: Check out the dispatched commit\n",
+        ),
+        "uncommissioned action",
+    ),
+    "write to GITHUB_ENV": (
+        lambda t: mutate(
+            t,
+            '          mkdir -m 700 "$RUNNER_TEMP/bootstrap-work"\n',
+            '          mkdir -m 700 "$RUNNER_TEMP/bootstrap-work"\n          echo "LD_PRELOAD=x" >> "$GITHUB_ENV"\n',
+        ),
+        "GITHUB_ENV",
+    ),
+    "write to GITHUB_PATH": (
+        lambda t: mutate(
+            t,
+            '          mkdir -m 700 "$RUNNER_TEMP/bootstrap-work"\n',
+            '          mkdir -m 700 "$RUNNER_TEMP/bootstrap-work"\n          echo "/tmp/x" >> "$GITHUB_PATH"\n',
+        ),
+        "GITHUB_ENV or GITHUB_PATH",
+    ),
+    "extra step output": (
+        lambda t: mutate(
+            t,
+            '            echo "retain=${retain}"\n',
+            '            echo "retain=${retain}"\n            echo "extra=1"\n',
+        ),
+        "undesigned step outputs",
+    ),
+    "extra store output": (
+        lambda t: mutate(
+            t,
+            '            echo "plan_prefix=${prefix}"\n',
+            '            echo "plan_prefix=${prefix}"\n            echo "approved=true"\n',
+        ),
+        "undesigned step outputs",
+    ),
+    "delete verification fails open": (
+        lambda t: mutate(
+            t,
+            ' || ! grep -q "matched no objects" "$WORK/verify-delete.log"',
+            "",
+        ),
+        "fail closed on a failed listing",
+    ),
+    "summary without commit": (
+        lambda t: mutate(t, 'echo "Commit: \\`${COMMIT}\\`"', 'echo "Commit"'),
+        "include the commit",
+    ),
+    "apply failure message without next step": (
+        lambda t: mutate(t, "dispatch a new plan job", "retry"),
+        "next step",
     ),
 }
 

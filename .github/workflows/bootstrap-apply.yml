@@ -218,6 +218,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           {
             echo ""
+            echo "Commit: \`${COMMIT}\`"
+            echo ""
             echo "Plan SHA-256: \`${sha}\`"
             echo ""
             echo "Plan creation time (UTC epoch seconds): \`${created}\`"
@@ -365,7 +367,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! (cd infra/bootstrap && terraform apply -input=false -no-color -lock-timeout=60s "$WORK/plan.tfplan") > "$WORK/apply.log" 2>&1; then
-            echo "::error::terraform apply failed (Terraform output withheld). The stored plan is kept for diagnosis. Do not retry this job."
+            echo "::error::terraform apply failed (Terraform output withheld). The stored plan is kept for diagnosis. Do not retry this job: release the state lock only if no run is active, dispatch a new plan job for the same stage, review the remaining delta, then apply."
             exit 1
           fi
 
@@ -376,9 +378,14 @@ jobs:
           PLAN_PREFIX: ${{ needs.plan.outputs.plan_prefix }}
         run: |
           set -euo pipefail
-          gcloud storage rm --all-versions "gs://${BUCKET}/${PLAN_PREFIX}.tfplan" "gs://${BUCKET}/${PLAN_PREFIX}.json" > "$WORK/delete.log" 2>&1 || true
-          if gcloud storage ls --all-versions "gs://${BUCKET}/${PLAN_PREFIX}.*" > "$WORK/verify-delete.log" 2>&1; then
-            echo "::error::A stored plan object generation remains. Delete it manually."
+          rm_rc=0
+          gcloud storage rm --all-versions "gs://${BUCKET}/${PLAN_PREFIX}.tfplan" "gs://${BUCKET}/${PLAN_PREFIX}.json" > "$WORK/delete.log" 2>&1 || rm_rc=$?
+          # Deleted only when the listing fails with "matched no objects". A listing that succeeds (objects remain)
+          # or fails for any other reason (cannot verify) fails the job.
+          ls_rc=0
+          gcloud storage ls --all-versions "gs://${BUCKET}/${PLAN_PREFIX}.*" > "$WORK/verify-delete.log" 2>&1 || ls_rc=$?
+          if [ "$ls_rc" -eq 0 ] || ! grep -q "matched no objects" "$WORK/verify-delete.log"; then
+            echo "::error::Could not confirm that every generation of the stored plan is deleted (delete exit ${rm_rc}, list exit ${ls_rc}). Delete it manually."
             exit 1
           fi
 

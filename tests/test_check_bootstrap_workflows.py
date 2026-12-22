@@ -374,3 +374,95 @@ def test_current_repository_passes():
         check=False,
     )
     assert result.returncode == 0
+
+
+def test_scan_expressions_respects_string_literals():
+    f = cbw.scan_expressions
+    assert f("${{ a }}") == ([" a "], True)
+    assert f("x ${{ a }} y ${{ b }} z") == ([" a ", " b "], True)
+    assert f("${{ format('}}{0}', secrets) }}") == (
+        [" format('}}{0}', secrets) "],
+        True,
+    )
+    assert f("${{ 'it''s }} here' }}") == ([" 'it''s }} here' "], True)
+    assert f("no expression") == ([], True)
+    assert f("${{ secrets")[1] is False
+    assert f("${{ 'open }}")[1] is False
+
+
+def test_braces_inside_literals_do_not_hide_whole_secrets_context():
+    for expr in (
+        "${{ format('}}{0}', secrets) }}",
+        "${{ format('}} }}', toJSON(secrets)) }}",
+        "${{ format('it''s }}', secrets) }}",
+        "${{ '}}' && secrets }}",
+        "${{ 'a' }} ${{ format('}}{0}', secrets) }}",
+        "${{ 'x' }}${{ secrets }}",
+        "${{ format('}}', secrets) }} and ${{ 'y' }}",
+    ):
+        assert any(
+            "secrets" in p
+            for p in run(
+                wf(
+                    extra=f"      - run: echo hi\n        env:\n          S: |\n            {expr}"
+                )
+            )
+        ), expr
+
+
+def test_braces_inside_literals_do_not_hide_dynamic_secrets_access():
+    body = "${{ format('}}', secrets[format('{0}', inputs.x)]) }}"
+    assert any(
+        "secrets" in p
+        for p in run(
+            wf(
+                extra=f"      - run: echo hi\n        env:\n          S: |\n            {body}"
+            )
+        )
+    )
+
+
+def test_unterminated_expression_fails_closed():
+    for value in (
+        "${{ secrets.GITHUB_TOKEN",
+        "${{ 'open }}",
+        "x ${{ format('}}', 'a') ",
+    ):
+        text = wf(
+            extra=f"      - run: echo hi\n        env:\n          S: |\n            {value}"
+        )
+        assert any("unterminated" in p for p in run(text)), value
+        assert any("unterminated" in p for p in run(text, APPLY)), value
+
+
+def test_bare_if_with_braces_in_literal_is_scanned():
+    text = wf(extra="      - run: echo\n        if: format('}}{0}', secrets) != ''")
+    assert any("whole-context" in p for p in run(text))
+    text = wf(
+        extra="      - run: echo\n        if: ${{ format('}}{0}', secrets) != '' }}"
+    )
+    assert any("whole-context" in p for p in run(text))
+
+
+def test_no_false_positives_on_named_secrets_and_literals():
+    for value in (
+        "${{ secrets.BOOTSTRAP_SA_KEY }}",
+        "${{ secrets['BOOTSTRAP_SA_KEY'] }}",
+        "${{ format('}}{0}', 'secrets') }}",
+        "${{ format('it''s secrets }}', github.sha) }}",
+        "${{ 'secrets' }} ${{ secrets.GITHUB_TOKEN }}",
+    ):
+        text = wf(
+            extra=f"      - run: echo hi\n        env:\n          S: |\n            {value}"
+        )
+        assert run(text, APPLY) == [
+            p for p in run(text, APPLY) if "only workflow_dispatch" in p
+        ], value
+        assert not [
+            p for p in run(text, APPLY) if "secrets" in p and "BOOTSTRAP" not in p
+        ], value
+
+
+def test_apply_workflow_named_secrets_are_not_flagged():
+    text = (ROOT / APPLY).read_text(encoding="utf-8")
+    assert cbw.check_text(APPLY, text) == []

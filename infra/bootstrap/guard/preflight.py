@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Preflight static checks for the bootstrap apply workflow.
 
-ADR-012, design section 4.2 job 1 (`preflight`), threat BT2. Usage:
+ADR-012 (bootstrap), design section 4.2 job 1 (`preflight`), threat BT2. Usage:
 
     preflight.py --expected-commit <40 lowercase hex> [--repo-root DIR]
                  [--require-workflow] [--skip-guard-tests]

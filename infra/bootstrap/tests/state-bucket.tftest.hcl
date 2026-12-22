@@ -1,5 +1,5 @@
 # Needs Terraform 1.11 or newer: `override_during = plan` in mock_provider overrides is not supported earlier.
-# Covers #129 (ADR-012, bootstrap-apply-design.md section 2.1): state bucket protection and
+# Covers #129 (ADR-012 (bootstrap), bootstrap-apply-design.md section 2.1): state bucket protection and
 # plan-prefix lifecycle backstop. Provider is mocked; nothing is planned against GCP.
 mock_provider "google" {
   override_resource {

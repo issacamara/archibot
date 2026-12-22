@@ -1,5 +1,5 @@
 # ruff: noqa: E501, S603
-"""Properties of .github/workflows/bootstrap-apply.yml (issue #135, ADR-012, design sections 4.1, 4.2, 5).
+"""Properties of .github/workflows/bootstrap-apply.yml (issue #135, ADR-012 (bootstrap), design sections 4.1, 4.2, 5).
 
 `analyze` parses the workflow and returns one message per violated property (AC-1 to AC-6). The real file
 must produce none; mutated copies must each produce the matching message. The workflow is never run here:

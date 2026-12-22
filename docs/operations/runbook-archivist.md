@@ -81,7 +81,7 @@ Repeat section 2 (not 2.1, which is the dev-only cutover; prod bootstrap stays a
 
 ### 2.1 Dev identity cutover through the Bootstrap apply workflow (`bootstrap-dev`)
 
-Issue #137, epic #128. Sources: [ADR-012 bootstrap-apply-from-github-actions](../architecture/adr/ADR-012-bootstrap-apply-from-github-actions.md) (not the evaluation ADR-012 cited in 10.8), [bootstrap-apply-design.md](../architecture/bootstrap-apply-design.md) (sections 2.2 to 3, 5, 6 and 7, referred to below as "design"), [ADR-011](../architecture/adr/ADR-011-archibot-identity.md), `.github/workflows/bootstrap-apply.yml`.
+Issue #137, epic #128. Sources: [ADR-012 bootstrap-apply-from-github-actions](../architecture/adr/ADR-012-bootstrap-apply-from-github-actions.md) (not the evaluation ADR-012 cited in 10.8), [bootstrap-apply-design.md](../architecture/bootstrap-apply-design.md) (sections 2.2 to 3, 5, 6 and 7, referred to below as "design"), [ADR-011](../architecture/adr/ADR-011-archibot-identity.md), [ADR-013 bootstrap-apply-registration-stub-on-main](../architecture/adr/ADR-013-bootstrap-apply-registration-stub-on-main.md) (amends the bootstrap ADR-012) with section 12 of [bootstrap-apply-design.md](../architecture/bootstrap-apply-design.md), `.github/workflows/bootstrap-apply.yml`. The `bootstrap-apply.yml` on `development` is the workflow that runs; GitHub only registers a dispatchable workflow from the default branch, so the copy on `main` is an inert registration stub (same name, trigger and inputs) that only fails and is never the run you want.
 
 This section moves the **dev** Workload Identity provider from the slug-based condition to the numeric repository and owner IDs. You do it with the manually dispatched, approval-gated workflow **Bootstrap apply** (`bootstrap-apply.yml`), not with local Terraform. The local steps of section 2 stay valid for a first bootstrap and are the documented fallback (ADR-005); do not run Terraform locally as part of this cutover. **From the state upload (precondition 7) on, the remote object `gs://<project>-tfstate/bootstrap/default.tfstate` is the source of truth: the local state file (kept only as a backup) and any local backend config are stale and must never be migrated, re-uploaded or used with Terraform, because that could overwrite the newer remote state.** Prod is out of scope (design D1). Every command is for your own login (`gcloud auth login`, `gh auth login`). No agent creates or reads the key, the secrets or the billing account ID. The document uses `<PLACEHOLDERS>` only; never write a real key, billing account ID or secret into Git, an issue, a PR, a chat or a shell history you share.
 
@@ -110,7 +110,7 @@ Complete each item and verify it before the next. The key (item 9) is created la
    ```sh
    gh api "repos/$GH_REPO/contents/.github/CODEOWNERS?ref=$RECORDED_SHA" --jq '.content' | base64 -d
    ```
-3. **`development` frozen at the recorded SHA.** Record the implementation merge commit on issue #126 (the 40-character SHA of the `development` tip that contains the guard, the workflow, CODEOWNERS and this runbook). From now until decommission step 8, merge nothing else into `development` and do not relax the ruleset. A change needed during the cutover is a new implementation merge, a new recorded SHA and a restart from item 1. Check before every dispatch and every approval:
+3. **`development` frozen at the recorded SHA.** Record the implementation merge commit on issue #126 (the 40-character SHA of the `development` tip that contains the guard, the workflow, CODEOWNERS and this runbook). From now until decommission step 8, merge nothing else into `development` and do not relax the ruleset. A change needed during the cutover is a new implementation merge, a new recorded SHA and a restart from item 1. The registration stub (item 6a) is a change to `main`, not to `development`, so it does not move the freeze SHA; the main-to-development sync (design 12.9) must be completed before the SHA is recorded or after decommission, never during the freeze. Check before every dispatch and every approval:
    ```sh
    [ "$(gh api "repos/$GH_REPO/commits/development" --jq .sha)" = "$RECORDED_SHA" ] && echo "development is at the recorded SHA" || echo "STOP: development moved"
    ```
@@ -151,6 +151,16 @@ Complete each item and verify it before the next. The key (item 9) is created la
      --format="table(bindings.role, bindings.condition.title, bindings.condition.expression)"   # six roles, each with the expiry condition
    ```
    If the first real plan fails for a missing permission, add only the named role and record it on issue #126.
+6a. **Workflow registered on the default branch via the stub on `main`.** GitHub lists and dispatches a `workflow_dispatch` workflow only if its file exists on the default branch (`main`), so until the stub is there `gh workflow run`, `gh run list --workflow bootstrap-apply.yml` and every command of 2.1.3 return "not found" (404) for the `development` copy (ADR-013, design 12.1 and 12.7). This item comes before the state upload (item 7) and the key (item 9), so complete it first. Verify (read only):
+   ```sh
+   # registration: one entry, state active, path on main
+   gh api "repos/$GH_REPO/actions/workflows" --jq '.workflows[] | select(.path==".github/workflows/bootstrap-apply.yml") | {id,name,state}'
+   # the stub on main is the approved blob
+   gh api "repos/$GH_REPO/contents/.github/workflows/bootstrap-apply.yml?ref=main" --jq .sha     # 9398e91b4a6224305e4cfc8fb9e031f90e08238b
+   # T1 dry run (owner, harmless): a zero expected_commit stops at preflight, before any environment, secret or GCP call
+   gh workflow run bootstrap-apply.yml --repo "$GH_REPO" --ref development -f stage=identity-add -f expected_commit=0000000000000000000000000000000000000000
+   ```
+   Expect exactly one entry with `state` `active`, the blob `9398e91b4a6224305e4cfc8fb9e031f90e08238b` (the commit the stub was delivered in is recorded on issue #126), and for the T1 run `headBranch` `development`, jobs `preflight` (red on the commit mismatch), `plan` and `apply` (skipped) and no `registration-stub` job. Record the T1 result on issue #126. If the stub is absent, disabled, has another blob, or T1 ran the stub or was rejected, **STOP: create no key**; nothing has been applied, and the owner decides the fallback of ADR-013 Decision 7 (F1 or F2). No key is created until this item passes.
 7. **GATE: the local dev bootstrap state file must exist before the first dispatch.** Confirm the file from the original apply of section 2 (typically `$HOME/archivist-bootstrap-dev/terraform.tfstate`) and read it without Terraform:
    ```sh
    export STATE_FILE="$HOME/archivist-bootstrap-dev/terraform.tfstate"      # your actual path
@@ -204,25 +214,28 @@ Inputs: `stage` (`identity-add` or `identity-prune`) and `expected_commit` (the 
 3. **Dispatch.** Set `STAGE` to the stage you are running now (`identity-add` first, `identity-prune` only after `identity-add` is verified). Record the newest existing run before dispatching, then wait for a new run, so the second stage never picks up the first stage's finished run:
    ```sh
    export STAGE=identity-add            # later: export STAGE=identity-prune
-   PREV_ID=$(gh run list --repo "$GH_REPO" --workflow bootstrap-apply.yml --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // 0')
+   PREV_ID=$(gh run list --repo "$GH_REPO" --workflow bootstrap-apply.yml --branch development --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // 0')
    gh workflow run bootstrap-apply.yml --repo "$GH_REPO" --ref development -f stage="$STAGE" -f expected_commit="$RECORDED_SHA"
    wait_new_run() {                      # up to 24 tries, 5 s apart (2 minutes)
      local id
      for _ in $(seq 24); do
        sleep 5
-       id=$(gh run list --repo "$GH_REPO" --workflow bootstrap-apply.yml --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // 0')
+       id=$(gh run list --repo "$GH_REPO" --workflow bootstrap-apply.yml --branch development --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // 0')
        if [ "${id:-0}" -gt "$PREV_ID" ]; then echo "$id"; return 0; fi
      done
-     echo "STOP: no new run appeared. Check that the dispatch succeeded, the ref and that the workflow is enabled. Do not approve anything." >&2
+     echo "STOP: no new run appeared. Check that the dispatch succeeded, the ref and that the workflow is enabled. A 404 'workflow not found' at dispatch means the stub is not on main or is disabled (item 6a). Do not approve anything." >&2
      return 1
    }
    RUN_ID=$(wait_new_run) \
-     && gh run view "$RUN_ID" --repo "$GH_REPO" --json databaseId,headSha,createdAt,status --jq . \
+     && gh run view "$RUN_ID" --repo "$GH_REPO" --json databaseId,headBranch,headSha,createdAt,status,jobs --jq '{databaseId,headBranch,headSha,createdAt,status,jobs:[.jobs[].name]}' \
+     && { [ "$(gh run view "$RUN_ID" --repo "$GH_REPO" --json headBranch --jq .headBranch)" = "development" ] \
+          && [ "$(gh run view "$RUN_ID" --repo "$GH_REPO" --json jobs --jq '[.jobs[].name] | join(",")')" = "preflight,plan,apply" ] \
+          && echo "run is the development copy (jobs preflight, plan, apply)" || { echo "STOP: not the development copy (registration stub?), do not approve"; false; }; } \
      && { [ "$(gh run view "$RUN_ID" --repo "$GH_REPO" --json headSha --jq .headSha)" = "$RECORDED_SHA" ] \
           && echo "run head equals the recorded SHA" || { echo "STOP: wrong head SHA, do not approve"; false; }; } \
      && gh run watch "$RUN_ID" --repo "$GH_REPO"
    ```
-   Check that `createdAt` is just after your dispatch (residual race: if another dispatch happens in the same seconds the id test can pick it; `createdAt`, the head SHA check and the approval prompt are the guard). If any line prints STOP, do not continue. Expected: `preflight` succeeds and prints `commit: HEAD equals expected_commit`; then the run waits at `plan` for approval 1.
+   Check that `createdAt` is just after your dispatch (residual race: if another dispatch happens in the same seconds the id test can pick it; `createdAt`, the head SHA check and the approval prompt are the guard). If any line prints STOP, do not continue. If the dispatch itself fails with "workflow not found" (404): the stub is not on `main` or is disabled; do not proceed (item 6a). Expected: `preflight` succeeds and prints `commit: HEAD equals expected_commit`; then the run waits at `plan` for approval 1.
 4. **Approval 1 (`plan`).** Before approving, compare the commit SHA shown on the "Review pending deployments" prompt, and the run's head SHA, with the recorded one, and compare the preflight audit values with GitHub:
    ```sh
    gh run view "$RUN_ID" --repo "$GH_REPO" --json headSha,headBranch,event --jq .   # headSha equals $RECORDED_SHA, branch development
@@ -291,7 +304,8 @@ Run a baseline before `identity-add` and the table after each stage. Evidence go
 | Plan review | The guard table matches the stage's expected set (2.1.3 step 5); the plan SHA-256 in the plan summary is the one the apply job checked (apply fails otherwise). |
 | Post-apply drift | The apply job summary shows "Post-apply drift check passed (exit 0)." (`terraform plan -detailed-exitcode` exited 0). |
 | Provider state | Live provider shows the exact ID-based condition; after `identity-prune`, no slug mappings (non-secret fields only): see below. |
-| Verify deployer identity | After each stage: `gh workflow run verify-deployer-identity.yml --repo "$GH_REPO" --ref development -f environment=dev`; require an executed and successful `verify` job. |
+| Verify deployer identity | `verify-deployer-identity.yml` is **unregistered** (it exists only on `development`, so `gh workflow run` returns 404) until the owner extends the stub to it (design 12.11 Q1, recommended: no). Documented fallback: the `Deploy dev` authentication step (next row), which is a real dev deploy (Terraform plan and apply, image build, traffic shift) and needs its own owner authorisation. If the stub was extended: `gh workflow run verify-deployer-identity.yml --repo "$GH_REPO" --ref development -f environment=dev`; require an executed and successful `verify` job. |
+| Registration and dry run | Item 6a: `bootstrap-apply.yml` listed by `gh api "repos/$GH_REPO/actions/workflows"`, the stub blob on `main` equals `9398e91b4a6224305e4cfc8fb9e031f90e08238b`, and the T1 dry run (`--ref development`, zero `expected_commit`) ran the `development` copy (jobs `preflight`, `plan`, `apply`) and stopped at `preflight`. On each real dispatch (T2) confirm `headBranch` `development`, `headSha` equal to the recorded SHA and those job names (2.1.3 step 3). |
 | Deploy dev auth | A `Deploy dev` run (dispatch `gh workflow run deploy-dev.yml --repo "$GH_REPO" --ref development`, or the next run after the freeze) reaches a green `google-github-actions/auth` step. |
 | Planner and deployer paths | A same-repository PR touching `infra/**` gets a successful `plan-dev` (do not merge it during the freeze); `Deploy dev` still reads and writes the `app/` state. |
 | queueAdmin sufficiency | `gcloud projects get-iam-policy "$P" --flatten="bindings[].members" --filter="bindings.role=roles/cloudtasks.queueAdmin AND bindings.members:serviceAccount:deployer@$P.iam.gserviceaccount.com" --format="value(bindings.role)"` prints the role after `identity-add`; a real dev `Deploy dev` plan and apply of `infra/app` then creates and reads the Cloud Tasks queue and its IAM without permission errors and with exit 0 drift. A missing permission is named and handled as a change request. |
@@ -331,6 +345,7 @@ After the last stage and its verification, in order:
    Repeat for each of the six roles; if your `gcloud` lacks `--all`, pass the exact `--condition` shown by the listing. Re-run the first command until it prints nothing.
 6. Delete the environment and verify: `gh api -X DELETE "repos/$GH_REPO/environments/bootstrap-dev"`, then `gh api "repos/$GH_REPO/environments/bootstrap-dev"` returns 404.
 7. Merge a PR that removes `.github/workflows/bootstrap-apply.yml`, `infra/bootstrap/workflow/` and `infra/bootstrap/guard/` (decision D4), together with what depends on them (the repository checks and tests for them, and the references to them in README and this section), with its own exact-head merge decision. It is the only merge allowed while `development` is frozen.
+   The registration stub on `main` (design 12.9) is the same path and stays inert, but it must leave too: disable it as the immediate switch-off (`gh workflow disable bootstrap-apply.yml --repo "$GH_REPO"`) or remove it together with the real workflow (it leaves `main` with the next approved promotion that carries this removal, or by a main-based removal PR with the same gating as its delivery). Record on issue #126 when the stub leaves `main`.
 8. Record the time of every step on issue #126 (`gh issue comment 126 --repo "$GH_REPO" --body "<times>"`). The freeze on `development` ends here.
 
 #### 2.1.7 First-real-run confirmations (QA on #135 and #142, for #138)
@@ -627,7 +642,7 @@ The generation models and, with the Gemini backend, the embedding model are on t
 
 `POST /api/ask` keeps retrieved passages scoring at least `ASK_MIN_SCORE` (cosine, 0 to 1, default 0.30) and reads at most `ASK_TOP_K` (1 to 20, default 8). With nothing above the floor the answer is `no_passage` and no model is called. Invalid values stop the app at startup (the revision fails its probe; the log names the variable). The startup log line `ask_tuning` shows the values in force, and each ask logs `best` (top score) and `above` (passages over the floor), never text. During the trial: many `no_passage` with a `best` just under the floor means lower it; answers citing unrelated passages mean raise it. The values are Terraform inputs: set `ask_min_score` and `ask_top_k` (validated, defaults 0.30 and 8) in `env/$ENV.tfvars` and in `DEV_TF_EXTRA_VARS`/`PROD_TF_EXTRA_VARS` (keep both identical), then apply (CI does on the next push). Do not edit the service environment by hand: Terraform ignores the service env after creation (ADR-009), so the change takes effect on the next Deploy dev run (every `development` merge, or `gh workflow run deploy-dev.yml --ref development`), which rolls it onto the candidate and overwrites hand edits; the `env-matches` gate shows any difference. An empty value is treated as unset. The `archivist.*` loggers write INFO lines to stderr (Cloud Logging), so `ask_tuning` appears at startup and `ask best=... above=...` on each ask.
 
-### 10.8 Evaluation worker, queue and alerts (issue #101, ADR-012)
+### 10.8 Evaluation worker, queue and alerts (issue #101, evaluation ADR-012)
 
 What exists per environment (`infra/app/worker.tf`): Cloud Run service `archivist-worker` (no IAP, ingress internal only, min 0 and max 1 instance, own account `archivist-worker`), Cloud Tasks queue `archivist-evaluation` (one dispatch at a time), account `archivist-tasks` (the queue's OIDC identity and the worker's **only** `roles/run.invoker` member), `roles/cloudtasks.enqueuer` on the queue for the worker and the API runtime accounts, `roles/datastore.user` (default database only) for the worker and, for the pin registry (#93), the ingest job, the notification channel (email to `owner_email`), the log metric `evaluation_worker_heartbeat` and the alert policy "Evaluation worker heartbeat stale".
 
@@ -753,5 +768,5 @@ Commit `bfb6ce9` (tip of `epic/5`) unless stated; sections 9, 11 and 13 item 10 
 | Hotfix dispatch, `HEAD^{tree}` check, third parent, `verified-<sha>` tag and lookup (sections 9 and 11) | issue #43 PR: `.github/workflows/deploy-prod.yml` (`hotfix_commit` input, steps `dev`, `hotfixcheck`, `devdigest`, `hotfix`), `.github/workflows/deploy-dev.yml` (steps `verified`, `job`), `scripts/deploy_prod.py` (`dev_commit`, `hotfix_commit`) |
 | Gemini quota reset 08:00 UTC and 300 s cap | `archivist/models.py` (`RETRY_AFTER_CAP_S`, reset at 08:00 UTC); on `epic/5` |
 | Vertex gap | `archivist/models.py` `from_env`; follow-up issue #40 |
-| Dev identity cutover through the Bootstrap apply workflow (section 2.1) | `docs/architecture/bootstrap-apply-design.md` sections 2.2 to 3, 5, 6, 7; `docs/architecture/adr/ADR-012-bootstrap-apply-from-github-actions.md`; `.github/workflows/bootstrap-apply.yml` on `epic/128` at 10f9232 (inputs `stage`, `expected_commit`; jobs `preflight`, `plan`, `apply`; environment `bootstrap-dev`; secrets `BOOTSTRAP_SA_KEY`, `BOOTSTRAP_BILLING_ACCOUNT_ID`); `infra/bootstrap/workflow/dev.vars.json`. Not exercised against real GCP (issue #138). |
+| Dev identity cutover through the Bootstrap apply workflow (section 2.1) | `docs/architecture/bootstrap-apply-design.md` sections 2.2 to 3, 5, 6, 7; `docs/architecture/adr/ADR-012-bootstrap-apply-from-github-actions.md`; `.github/workflows/bootstrap-apply.yml` at the merge commit of PR #150 into `development`, recorded on issue #126 as the implementation merge SHA, and the registration stub on `main` with blob ID `9398e91b4a6224305e4cfc8fb9e031f90e08238b` (inputs `stage`, `expected_commit`; jobs `preflight`, `plan`, `apply`; environment `bootstrap-dev`; secrets `BOOTSTRAP_SA_KEY`, `BOOTSTRAP_BILLING_ACCOUNT_ID`); `infra/bootstrap/workflow/dev.vars.json`. Not exercised against real GCP (issue #138). |
 | Not verifiable offline | The `(live run #24)` items and section 13 |

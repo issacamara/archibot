@@ -1,4 +1,4 @@
-# One-time apply of infra/bootstrap (ADR-012, docs/architecture/bootstrap-apply-design.md sections 4 and 5).
+# One-time apply of infra/bootstrap (ADR-012 (bootstrap), docs/architecture/adr/ADR-012-bootstrap-apply-from-github-actions.md, docs/architecture/bootstrap-apply-design.md sections 4 and 5).
 # Safe by construction: manual dispatch only, owner only, development only. It has no effect until the owner
 # creates the bootstrap-dev environment and its secrets and dispatches it (see the PR that added it).
 # It does not create or manage the runner service account, its key, the environment or the secrets.

@@ -4,7 +4,7 @@ The owner approved all 28 decisions. See [approval and implementation details](R
 
 ## 1. Execution location — confirmed
 
-The owner selected Option B in Codex. The backend runs the evaluation and tracks progress durably so it can continue after the browser closes. This supersedes the browser-controlled execution proposed in ADR-012 and the v1 design. See decisions 11 and 12 for execution and deployment.
+The owner selected Option B in Codex. The backend runs the evaluation and tracks progress durably so it can continue after the browser closes. This supersedes the browser-controlled execution proposed in the evaluation ADR-012 and the v1 design. See decisions 11 and 12 for execution and deployment.
 
 ## 2. Evaluation retention — confirmed
 

@@ -1,4 +1,4 @@
-"""Static checks for the bootstrap state bucket (issue #129, ADR-012).
+"""Static checks for the bootstrap state bucket (issue #129, ADR-012 (bootstrap)).
 
 terraform test cannot assert lifecycle meta-arguments, so prevent_destroy and the
 no-backend/no-override rules are checked on the HCL here (no Terraform binary needed).

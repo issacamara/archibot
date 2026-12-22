@@ -1,6 +1,6 @@
 # Bootstrap stage guard
 
-Deny-by-default guard for the bootstrap apply workflow (ADR-012, `docs/architecture/bootstrap-apply-design.md` section 4.4, threats BT6 and BT12). It reads `terraform show -json` output and passes only the exact planned changes of one stage.
+Deny-by-default guard for the bootstrap apply workflow (ADR-012 (bootstrap), `docs/architecture/bootstrap-apply-design.md` section 4.4, threats BT6 and BT12). It reads `terraform show -json` output and passes only the exact planned changes of one stage.
 
 ```
 python infra/bootstrap/guard/guard.py --stage identity-add|identity-prune \

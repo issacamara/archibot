@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deny-by-default stage guard for the bootstrap apply workflow.
 
-ADR-012, design section 4.4. Usage:
+ADR-012 (bootstrap), design section 4.4. Usage:
 
     guard.py --stage identity-add|identity-prune --plan plan.json \
         --repository-id ID --owner-id ID

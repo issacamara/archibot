@@ -59,7 +59,7 @@ terraform apply -var-file=env/dev.tfvars
 terraform output
 ```
 
-`env/*.tfvars` is for local use only; keep real values out of Git. Use one working directory (or `-state=<file>`) per environment because the first apply keeps state locally. To move that state into the new bucket afterwards, add `terraform { backend "gcs" { bucket = "<project>-tfstate" prefix = "bootstrap" } }` in a local override file and run `terraform init -migrate-state`.
+`env/*.tfvars` is for local use only; keep real values out of Git. The single committed exception is the non-secret `infra/bootstrap/workflow/dev.vars.json` (`*.tfvars` stays ignored and `env/*.tfvars` stays local); it is passed explicitly with `-var-file` and is never auto-loaded. Use one working directory (or `-state=<file>`) per environment because the first apply keeps state locally. To move that state into the new bucket afterwards, add `terraform { backend "gcs" { bucket = "<project>-tfstate" prefix = "bootstrap" } }` in a local override file and run `terraform init -migrate-state`.
 
 The `planner` gets `roles/viewer` plus the project custom role `archivistPlannerExtra` with exactly `storage.buckets.get`, `storage.buckets.getIamPolicy`, `iap.web.getIamPolicy` and `iap.webServices.getIamPolicy`, which `terraform plan` needs to refresh the corpus bucket, its IAM members and the IAP web Cloud Run IAM members in `infra/app` and which `roles/viewer` lacks. It has no secret, object-write or editor access. **Owners who applied bootstrap before this role existed must re-apply `infra/bootstrap` for each environment** (`terraform apply -var-file=env/<env>.tfvars`); until then the plan job fails at refresh with permission errors.
 

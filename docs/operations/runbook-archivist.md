@@ -206,16 +206,23 @@ Inputs: `stage` (`identity-add` or `identity-prune`) and `expected_commit` (the 
    export STAGE=identity-add            # later: export STAGE=identity-prune
    PREV_ID=$(gh run list --repo "$GH_REPO" --workflow bootstrap-apply.yml --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // 0')
    gh workflow run bootstrap-apply.yml --repo "$GH_REPO" --ref development -f stage="$STAGE" -f expected_commit="$RECORDED_SHA"
-   RUN_ID=0
-   until [ "$RUN_ID" -gt "$PREV_ID" ]; do
-     sleep 5
-     RUN_ID=$(gh run list --repo "$GH_REPO" --workflow bootstrap-apply.yml --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // 0')
-   done
-   gh run view "$RUN_ID" --repo "$GH_REPO" --json databaseId,headSha,createdAt,status --jq .
-   [ "$(gh run view "$RUN_ID" --repo "$GH_REPO" --json headSha --jq .headSha)" = "$RECORDED_SHA" ] && echo "run head equals the recorded SHA" || echo "STOP: wrong head SHA, do not approve"
-   gh run watch "$RUN_ID" --repo "$GH_REPO"
+   wait_new_run() {                      # up to 24 tries, 5 s apart (2 minutes)
+     local id
+     for _ in $(seq 24); do
+       sleep 5
+       id=$(gh run list --repo "$GH_REPO" --workflow bootstrap-apply.yml --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // 0')
+       if [ "${id:-0}" -gt "$PREV_ID" ]; then echo "$id"; return 0; fi
+     done
+     echo "STOP: no new run appeared. Check that the dispatch succeeded, the ref and that the workflow is enabled. Do not approve anything." >&2
+     return 1
+   }
+   RUN_ID=$(wait_new_run) \
+     && gh run view "$RUN_ID" --repo "$GH_REPO" --json databaseId,headSha,createdAt,status --jq . \
+     && { [ "$(gh run view "$RUN_ID" --repo "$GH_REPO" --json headSha --jq .headSha)" = "$RECORDED_SHA" ] \
+          && echo "run head equals the recorded SHA" || { echo "STOP: wrong head SHA, do not approve"; false; }; } \
+     && gh run watch "$RUN_ID" --repo "$GH_REPO"
    ```
-   Check that `createdAt` is just after your dispatch. Expected: `preflight` succeeds and prints `commit: HEAD equals expected_commit`; then the run waits at `plan` for approval 1.
+   Check that `createdAt` is just after your dispatch (residual race: if another dispatch happens in the same seconds the id test can pick it; `createdAt`, the head SHA check and the approval prompt are the guard). If any line prints STOP, do not continue. Expected: `preflight` succeeds and prints `commit: HEAD equals expected_commit`; then the run waits at `plan` for approval 1.
 4. **Approval 1 (`plan`).** Before approving, compare the commit SHA shown on the "Review pending deployments" prompt, and the run's head SHA, with the recorded one, and compare the preflight audit values with GitHub:
    ```sh
    gh run view "$RUN_ID" --repo "$GH_REPO" --json headSha,headBranch,event --jq .   # headSha equals $RECORDED_SHA, branch development

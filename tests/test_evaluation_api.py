@@ -12,11 +12,11 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from archivist import runs
-from archivist.api import Settings, create_app
-from archivist.docstore import CommitExhausted
-from archivist.models import ModelFailure
-from archivist.preferences import DEFAULT_ANSWER_MODEL, DEFAULT_JUDGE_MODEL, defaults
+from archibot import runs
+from archibot.api import Settings, create_app
+from archibot.docstore import CommitExhausted
+from archibot.models import ModelFailure
+from archibot.preferences import DEFAULT_ANSWER_MODEL, DEFAULT_JUDGE_MODEL, defaults
 from tests.fake_docstore import FakeDocStore
 from tests.fakes import FakeEntryStore, FakePreferenceStore
 from tests.runs.engine_env import ALL, ANSWER_OK, BANK, FB, OWNER, Env, FakeQueue

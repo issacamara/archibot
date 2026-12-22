@@ -8,8 +8,8 @@ behaviour in CI (infra/app/tests/worker.tftest.hcl).
 import re
 from pathlib import Path
 
-from archivist import engine, quota, worker_app
-from archivist.cloudtasks import CloudTasksQueue
+from archibot import engine, quota, worker_app
+from archibot.cloudtasks import CloudTasksQueue
 
 INFRA = Path(__file__).resolve().parent.parent / "infra/app"
 VARS = (INFRA / "variables.tf").read_text()
@@ -36,7 +36,7 @@ def test_default_timing_respects_the_lease():
 
 
 def test_default_request_timeout_covers_a_full_answer():
-    from archivist import stages
+    from archibot import stages
 
     assert default("worker_request_timeout_seconds") > stages.ANSWER_DEADLINE_S
 

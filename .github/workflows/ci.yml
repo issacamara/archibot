@@ -116,26 +116,26 @@ jobs:
           PY
       - name: Docker build
         if: hashFiles('Dockerfile') != ''
-        run: docker build -t archivist:ci .
+        run: docker build -t archibot:ci .
       # Unit tests run with the dev group, so they cannot see a dev-only import in
       # runtime code (#47). Run the built image: import every module and translate
       # real SDK and httpx2 errors with the production dependency set.
       - name: Image check, imports and provider error translation
         if: hashFiles('Dockerfile') != ''
         run: |
-          docker run --rm -i archivist:ci python - <<'PY'
+          docker run --rm -i archibot:ci python - <<'PY'
           import importlib
           import pkgutil
 
-          import archivist
+          import archibot
 
-          for m in pkgutil.iter_modules(archivist.__path__):
-              importlib.import_module(f"archivist.{m.name}")
+          for m in pkgutil.iter_modules(archibot.__path__):
+              importlib.import_module(f"archibot.{m.name}")
 
           import httpx2
           from google.genai import errors
 
-          from archivist import models
+          from archibot import models
 
           def body(code, status):
               return {"error": {"code": code, "status": status, "message": "x"}}
@@ -170,7 +170,7 @@ jobs:
             -e CORPUS_BUCKET=bucket -e ALLOWED_PRINCIPALS=owner@example.com \
             -e MODEL_BACKEND=gemini_api -e GEMINI_API_KEY=unused \
             -e PRIMARY_MODEL_ID=a -e FALLBACK_MODEL_ID=b -e EMBEDDING_MODEL_ID=c \
-            archivist:ci uvicorn --factory archivist.worker_app:create_app --host 0.0.0.0 --port 8080 --no-access-log)"
+            archibot:ci uvicorn --factory archibot.worker_app:create_app --host 0.0.0.0 --port 8080 --no-access-log)"
           trap 'docker logs "$cid" | tail -n 20; docker rm -f "$cid" >/dev/null' EXIT
           for _ in $(seq 1 30); do
             [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/health)" = 200 ] && break
@@ -208,13 +208,13 @@ jobs:
           exit-code: '1'
       - name: Docker build for image scan
         if: hashFiles('Dockerfile') != ''
-        run: docker build -t archivist:ci .
+        run: docker build -t archibot:ci .
       - name: Trivy image scan
         if: hashFiles('Dockerfile') != ''
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
-          image-ref: archivist:ci
+          image-ref: archibot:ci
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: '1'

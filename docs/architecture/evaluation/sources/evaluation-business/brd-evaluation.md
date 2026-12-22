@@ -5,7 +5,7 @@
 - Artifact — BRD-evaluation v1, proposed for owner review
 - Phase — Business
 - Approved intake — [PR #87](https://github.com/issacamara/archibot/pull/87), merged at `d96b12aa7ce20c650430029ba533792d6a74ce15`
-- Existing requirements — [Archibot BRD](https://github.com/issacamara/archibot/blob/d96b12aa7ce20c650430029ba533792d6a74ce15/docs/requirements/brd-archivist.md)
+- Existing requirements — [Archibot BRD](https://github.com/issacamara/archibot/blob/d96b12aa7ce20c650430029ba533792d6a74ce15/docs/requirements/brd-archibot.md)
 - Question source — Reviewed DMBOK2 practice bank, Q01–Q50
 - Skill — Factory Business Domain Elicitation, revision `a0b00b49b3438a60741c8563c424a0982c2e6a67`, generic bank
 

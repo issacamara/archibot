@@ -11,17 +11,17 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from archivist import quota, routed
-from archivist.api import Settings, create_app
-from archivist.catalog import Catalog
-from archivist.index import IndexState
-from archivist.models import ModelClient, ModelFailure, OpenRouterTransport
-from archivist.preferences import (
+from archibot import quota, routed
+from archibot.api import Settings, create_app
+from archibot.catalog import Catalog
+from archibot.index import IndexState
+from archibot.models import ModelClient, ModelFailure, OpenRouterTransport
+from archibot.preferences import (
     DEFAULT_ANSWER_MODEL,
     defaults,
 )
-from archivist.quota import QuotaExhausted, UsageCounters
-from archivist.selection import plan
+from archibot.quota import QuotaExhausted, UsageCounters
+from archibot.selection import plan
 from tests.answer.test_ask import IAP, OWNER, passages
 from tests.fakes import (
     FakeCatalogStore,

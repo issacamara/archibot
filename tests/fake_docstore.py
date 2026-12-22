@@ -1,4 +1,4 @@
-"""In-memory archivist.docstore.DocStore with Firestore-like transaction semantics.
+"""In-memory archibot.docstore.DocStore with Firestore-like transaction semantics.
 
 `transact` serialises callbacks under a lock, buffers writes and commits them only if
 the callback returns, so an exception leaves no partial state (as on Firestore).

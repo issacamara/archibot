@@ -1,4 +1,4 @@
-"""Fakes for archivist.models, reusable by other modules' tests.
+"""Fakes for archibot.models, reusable by other modules' tests.
 
 Script outcomes per model id; an outcome is a JSON string / vector list (returned) or an
 exception (raised). The last outcome repeats once the script is exhausted.
@@ -6,7 +6,7 @@ exception (raised). The last outcome repeats once the script is exhausted.
 
 from datetime import UTC, datetime, timedelta
 
-from archivist.models import ModelClient
+from archibot.models import ModelClient
 
 PRIMARY, FALLBACK, EMBED = "primary-model", "fallback-model", "embed-model"
 
@@ -56,7 +56,7 @@ def make_client(script=None, clock=None):
 
 
 class FakeStore:
-    """In-memory object store implementing archivist.index.Store."""
+    """In-memory object store implementing archibot.index.Store."""
 
     def __init__(self, objects=None):
         self.objects = dict(objects or {})
@@ -77,7 +77,7 @@ class FakeStore:
 
 
 class FakeEntryStore:
-    """In-memory archivist.entries.EntryStore; `fail` makes every call raise."""
+    """In-memory archibot.entries.EntryStore; `fail` makes every call raise."""
 
     def __init__(self):
         self.docs, self.fail = {}, None
@@ -121,7 +121,7 @@ class FakeCatalogStore:
 
 
 class FakePreferenceStore:
-    """In-memory archivist.preferences.PreferenceStore (compare-and-set on version)."""
+    """In-memory archibot.preferences.PreferenceStore (compare-and-set on version)."""
 
     def __init__(self):
         self.docs = {}
@@ -130,7 +130,7 @@ class FakePreferenceStore:
         return self.docs.get(owner)
 
     def put(self, owner, doc, expected_version):
-        from archivist.preferences import stored_version
+        from archibot.preferences import stored_version
 
         current = stored_version(self.docs.get(owner))
         if current != expected_version:

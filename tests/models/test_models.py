@@ -8,8 +8,8 @@ import pytest
 from google.genai import errors
 from pydantic import BaseModel
 
-from archivist import models
-from archivist.models import Busy, ConfigError, ModelFailure, Rejected
+from archibot import models
+from archibot.models import Busy, ConfigError, ModelFailure, Rejected
 from tests.fakes import EMBED, FALLBACK, PRIMARY, FakeClock, make_client
 
 OK = '{"text": "hi"}'

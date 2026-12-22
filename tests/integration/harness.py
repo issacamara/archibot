@@ -20,17 +20,17 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from archivist import judging, runs
-from archivist.api import Settings, create_app
-from archivist.catalog import Catalog
-from archivist.docstore import FirestoreDocStore
-from archivist.engine import RECONCILE_PATH, STAGE_PATH, Engine
-from archivist.index import IndexState
-from archivist.models import ModelClient, OpenRouterTransport
-from archivist.preferences import DEFAULT_ANSWER_MODEL, DEFAULT_JUDGE_MODEL
-from archivist.quota import FirestoreUsageStore, UsageCounters
-from archivist.stages import Stages
-from archivist.worker_app import create_app as create_worker_app
+from archibot import judging, runs
+from archibot.api import Settings, create_app
+from archibot.catalog import Catalog
+from archibot.docstore import FirestoreDocStore
+from archibot.engine import RECONCILE_PATH, STAGE_PATH, Engine
+from archibot.index import IndexState
+from archibot.models import ModelClient, OpenRouterTransport
+from archibot.preferences import DEFAULT_ANSWER_MODEL, DEFAULT_JUDGE_MODEL
+from archibot.quota import FirestoreUsageStore, UsageCounters
+from archibot.stages import Stages
+from archibot.worker_app import create_app as create_worker_app
 from tests.answer.test_ask import passages
 from tests.fake_docstore import FakeDocStore
 from tests.fakes import FakeCatalogStore, FakePreferenceStore, FakeStore

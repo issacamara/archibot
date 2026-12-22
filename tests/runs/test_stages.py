@@ -4,8 +4,8 @@ import threading
 
 import pytest
 
-from archivist.models import ModelFailure, Rejected
-from archivist.preferences import DEFAULT_ANSWER_MODEL
+from archibot.models import ModelFailure, Rejected
+from archibot.preferences import DEFAULT_ANSWER_MODEL
 from tests.runs.engine_env import ANSWER_OK, BANK, FB, Env
 from tests.runs.test_judging import verdict
 

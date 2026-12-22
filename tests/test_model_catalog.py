@@ -3,17 +3,17 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from archivist.api import Settings, create_app
-from archivist.catalog import CATALOG_TTL, Catalog, CatalogUnavailable
-from archivist.evaluation import load_bank
-from archivist.models import ModelClient
-from archivist.preferences import (
+from archibot.api import Settings, create_app
+from archibot.catalog import CATALOG_TTL, Catalog, CatalogUnavailable
+from archibot.evaluation import load_bank
+from archibot.models import ModelClient
+from archibot.preferences import (
     DEFAULT_ANSWER_MODEL,
     DEFAULT_JUDGE_MODEL,
     Preferences,
     defaults,
 )
-from archivist.selection import NoEligibleModel, plan
+from archibot.selection import NoEligibleModel, plan
 from tests.fakes import (
     FakeCatalogStore,
     FakeClock,
@@ -318,8 +318,8 @@ def test_settings_rejects_oversized_or_non_ascii_if_match(etag):
 def test_parse_if_match_rejects_non_ascii_digits(header):
     # str.isdigit() accepts these and int() converts most of them, so only the
     # isascii() check rejects them
-    from archivist.api import ApiError
-    from archivist.model_routes import parse_if_match
+    from archibot.api import ApiError
+    from archibot.model_routes import parse_if_match
 
     with pytest.raises(ApiError) as e:
         parse_if_match(header)

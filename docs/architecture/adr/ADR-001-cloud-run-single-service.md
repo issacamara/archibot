@@ -7,13 +7,13 @@
 - Status: Accepted
 - Decided by owner in chat, 2026-12-01 (relayed to the architect): FastAPI (Python 3.12) backend and React frontend; remaining choices proposed by the architect and accepted with the architecture gate
 - Architecture gate: the human decision on the PR head, recorded on the architecture PR, applies to the whole set
-- Related: [SAD](../sad-archivist.md), BRD PR #2, UX PR #3, architecture PR #4, BR-008, BR-011, BR-016, UX-001 to UX-020
+- Related: [SAD](../sad-archibot.md), BRD PR #2, UX PR #3, architecture PR #4, BR-008, BR-011, BR-016, UX-001 to UX-020
 
 ## Context
 
 Approved inputs: BRD head `2279e1a76d9865d63e6d0b399831ed41c72191be`, UX head `23941092783f85e1b4f32ed6db7dcdf6f9842b73`, target gcp with Terraform.
 
-One owner, a few sessions a week, best effort availability (BR-008, BR-016), no spending cap but cost reported (BR-011). The UI must port the approved prototype (`docs/ux/prototype-archivist.html`) and meet UX-001 to UX-020. The ingest step needs PDF parsing and embeddings; the answer path needs a model client and Firestore. The owner stated: "Use FastAPI for the backend" and "For the WebUI/frontend, use React."
+One owner, a few sessions a week, best effort availability (BR-008, BR-016), no spending cap but cost reported (BR-011). The UI must port the approved prototype (`docs/ux/prototype-archibot.html`) and meet UX-001 to UX-020. The ingest step needs PDF parsing and embeddings; the answer path needs a model client and Firestore. The owner stated: "Use FastAPI for the backend" and "For the WebUI/frontend, use React."
 
 ## Decision
 

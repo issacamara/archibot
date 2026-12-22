@@ -7,9 +7,9 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from archivist.cloudtasks import CloudTasksQueue, TaskQueueError
-from archivist.engine import RECONCILE_PATH, STAGE_PATH
-from archivist.worker_app import WorkerSettings, create_app, google_oidc_verifier
+from archibot.cloudtasks import CloudTasksQueue, TaskQueueError
+from archibot.engine import RECONCILE_PATH, STAGE_PATH
+from archibot.worker_app import WorkerSettings, create_app, google_oidc_verifier
 from tests.runs.engine_env import Env
 
 GOOD = {"authorization": "Bearer queue-token"}
@@ -180,7 +180,7 @@ def test_a_verifier_transport_error_fails_closed_never_500():
 def test_the_token_is_checked_before_the_engine_is_built(path, monkeypatch):
     built = []
     monkeypatch.setattr(
-        "archivist.worker_app.build_engine", lambda s: built.append(s) or None
+        "archibot.worker_app.build_engine", lambda s: built.append(s) or None
     )
     settings = WorkerSettings(
         owner="o@example.com",
@@ -285,7 +285,7 @@ def test_cloud_tasks_request_carries_oidc_name_schedule_and_payload():
 
 
 def test_dispatch_deadline_sits_between_the_cloud_run_timeout_and_the_lease():
-    from archivist import engine
+    from archibot import engine
 
     s = Session()
     queue(s).enqueue("n", STAGE_PATH, {})

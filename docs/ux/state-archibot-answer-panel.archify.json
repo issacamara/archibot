@@ -1,0 +1,49 @@
+{
+  "schema_version": 2,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "Archibot Ask Screen: Answer Panel States",
+    "output": "docs/ux/state-archibot-answer-panel.archify.html",
+    "animation": "none",
+    "quality_profile": "showcase"
+  },
+  "lanes": [
+    { "id": "main", "label": "Answer path" },
+    { "id": "waiting", "label": "Owner input" },
+    { "id": "recovery", "label": "Recovery" },
+    { "id": "terminal", "label": "Ends without answer or save" }
+  ],
+  "states": [
+    { "id": "idle", "type": "start", "label": "Idle", "sublabel": "empty state + examples", "lane": "main", "col": 0, "step": "01", "tag": "UX-001" },
+    { "id": "loading", "type": "active", "label": "Loading", "sublabel": "question stays visible", "lane": "main", "col": 1, "step": "02", "tag": "UX-010" },
+    { "id": "full", "type": "success", "label": "Answered (full)", "sublabel": "answer + citation", "lane": "main", "col": 2, "step": "03", "tag": "UX-006" },
+    { "id": "partial", "type": "waiting", "label": "Answered (partial)", "sublabel": "supported vs open", "lane": "main", "col": 3, "step": "03", "tag": "UX-007" },
+    { "id": "saved", "type": "success", "label": "Saved", "sublabel": "question, answer, citation", "lane": "main", "col": 4, "step": "04", "tag": "UX-008" },
+    { "id": "clarifying", "type": "waiting", "label": "Clarifying", "sublabel": "one question, once", "lane": "waiting", "col": 1, "tag": "UX-012" },
+    { "id": "error", "type": "failure", "label": "Error", "sublabel": "retry, text kept", "lane": "recovery", "col": 1, "tag": "UX-014" },
+    { "id": "oos", "type": "failure", "label": "Out of scope", "sublabel": "no answer, no Save", "lane": "terminal", "col": 0, "tag": "UX-011" },
+    { "id": "nopass", "type": "failure", "label": "No passage", "sublabel": "no citation invented", "lane": "terminal", "col": 1, "tag": "UX-011" },
+    { "id": "cleared", "type": "failure", "label": "Cleared", "sublabel": "nothing retained", "lane": "terminal", "col": 4, "tag": "UX-009" }
+  ],
+  "transitions": [
+    { "from": "idle", "to": "loading", "label": "submit" },
+    { "from": "loading", "to": "full", "label": "fully supported" },
+    { "from": "loading", "to": "partial", "label": "partly supported" },
+    { "from": "full", "to": "saved", "label": "Save answer" },
+    { "from": "partial", "to": "saved", "label": "Save answer" },
+    { "from": "loading", "to": "clarifying", "variant": "dashed", "label": "fact matters" },
+    { "from": "clarifying", "to": "loading", "label": "owner replies" },
+    { "from": "loading", "to": "error", "variant": "security", "label": "failure" },
+    { "from": "error", "to": "loading", "label": "retry" },
+    { "from": "loading", "to": "oos", "variant": "security", "label": "not in PDF" },
+    { "from": "loading", "to": "nopass", "variant": "security", "label": "none found" },
+    { "from": "oos", "to": "idle", "label": "new question" },
+    { "from": "nopass", "to": "idle", "label": "new question" },
+    { "from": "saved", "to": "cleared", "variant": "emphasis", "label": "new question or leave" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "Answer Rail", "items": ["Idle to Loading to Answered, then optionally Saved", "Full and partial answers both show a citation line", "Partial answers split Supported from Open (BR-005)"] },
+    { "dot": "amber", "title": "Owner Input", "items": ["Clarification is asked at most once, before any answer", "Retry keeps the typed question", "Save is the only action that retains data (BR-006)"] },
+    { "dot": "rose", "title": "Explicit Endings", "items": ["Out of scope and no passage show no answer and no Save", "Unsaved answers are cleared on new question or leave", "No outside knowledge is ever shown (BR-007)"] }
+  ]
+}

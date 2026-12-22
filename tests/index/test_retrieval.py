@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from archivist import index as ix
-from archivist.api import Settings, create_app
-from archivist.models import EMBEDDING_DIMS
+from archibot import index as ix
+from archibot.api import Settings, create_app
+from archibot.models import EMBEDDING_DIMS
 from tests.fakes import FakeStore
 
 MODEL = "embed-model"

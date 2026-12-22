@@ -1,0 +1,53 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Archibot: ask, answer, verify, keep",
+    "quality_profile": "showcase",
+    "viewBox": [1040, 660],
+    "output": "docs/requirements/activity-archibot-answer-and-save.archify.html"
+  },
+  "lanes": [
+    { "id": "guard", "label": "Honesty rules", "variant": "exception" },
+    { "id": "app", "label": "Archibot" },
+    { "id": "owner", "label": "Owner" },
+    { "id": "store", "label": "Saved entries" }
+  ],
+  "phases": [
+    { "id": "ask", "label": "Ask", "fromCol": 0, "toCol": 2 },
+    { "id": "answer", "label": "Answer", "fromCol": 3, "toCol": 3, "variant": "emphasis" },
+    { "id": "keep", "label": "Verify and keep", "fromCol": 4, "toCol": 5, "variant": "dashed" }
+  ],
+  "mainPath": ["ask", "scope", "answer", "check", "saved"],
+  "nodes": [
+    { "id": "ask", "lane": "owner", "col": 0, "type": "external", "label": "Submit question", "sublabel": "study or scenario", "tag": "link only, RK-A", "width": 132 },
+    { "id": "scope", "lane": "app", "col": 1, "type": "backend", "label": "In book scope?", "sublabel": "DAMA-DMBOK2 PDF", "width": 132 },
+    { "id": "oos", "lane": "guard", "col": 1, "type": "security", "label": "Out of scope", "sublabel": "says so, answers nothing", "tag": "BR-007", "width": 132 },
+    { "id": "clarify", "lane": "owner", "col": 2, "type": "external", "label": "One clarification", "sublabel": "before retrieval", "tag": "BR-004", "width": 132 },
+    { "id": "answer", "lane": "app", "col": 3, "type": "backend", "label": "Retrieve, answer", "sublabel": "chapter, heading, page", "tag": "each area cited", "width": 132 },
+    { "id": "nopass", "lane": "guard", "col": 4, "type": "security", "label": "No passage found", "sublabel": "says so, no citation made up", "width": 132 },
+    { "id": "partial", "lane": "guard", "col": 3, "type": "security", "label": "Partial or no rule", "sublabel": "supported vs open", "tag": "BR-005, BR-013", "width": 132 },
+    { "id": "check", "lane": "owner", "col": 4, "type": "external", "label": "Check passage", "sublabel": "judge result", "tag": "BR-010", "width": 132 },
+    { "id": "discard", "lane": "owner", "col": 5, "type": "security", "label": "Not selected", "sublabel": "nothing retained", "width": 132 },
+    { "id": "saved", "lane": "store", "col": 4, "type": "database", "label": "Save selected", "sublabel": "Q, A, citation only", "tag": "BR-006", "width": 132 },
+    { "id": "manage", "lane": "store", "col": 3, "type": "database", "label": "Edit or delete", "sublabel": "owner, any entry", "width": 132 },
+    { "id": "gone", "lane": "store", "col": 2, "type": "security", "label": "Deleted", "sublabel": "no undo, no expiry", "width": 132 }
+  ],
+  "edges": [
+    { "id": "e1", "from": "ask", "to": "scope", "variant": "emphasis" },
+    { "id": "e2", "from": "scope", "to": "oos", "label": "no", "variant": "security", "role": "error" },
+    { "id": "e3", "from": "scope", "to": "answer", "label": "yes", "variant": "emphasis" },
+    { "id": "e4", "from": "scope", "to": "clarify", "label": "fact missing", "variant": "dashed", "role": "branch" },
+    { "id": "e5", "from": "clarify", "to": "answer", "variant": "dashed" },
+    { "id": "e6", "from": "answer", "to": "partial", "label": "gaps", "variant": "security", "role": "branch" },
+    { "id": "e7", "from": "answer", "to": "nopass", "label": "none", "variant": "security", "role": "error" },
+    { "id": "e8", "from": "answer", "to": "check", "variant": "emphasis" },
+    { "id": "e9", "from": "check", "to": "saved", "label": "keep", "variant": "emphasis" },
+    { "id": "e10", "from": "check", "to": "discard", "label": "drop", "variant": "dashed", "role": "branch" },
+    { "id": "e11", "from": "saved", "to": "manage", "label": "later", "variant": "dashed" },
+    { "id": "e12", "from": "manage", "to": "gone", "label": "delete", "variant": "security", "role": "branch" }
+  ],
+  "cards": [
+    { "dot": "rose", "title": "Rules", "items": ["Plausible action never shown as DAMA advice", "Only selected entries are retained", "Access is link-only: exposure RK-A, revisit at Architecture"] }
+  ]
+}

@@ -7,13 +7,13 @@ import html
 import json
 from datetime import UTC, datetime, timedelta
 
-from archivist import judging, runs
-from archivist.engine import RECONCILE_PATH, STAGE_PATH, Engine
-from archivist.evaluation import load_bank
-from archivist.models import ModelClient
-from archivist.preferences import DEFAULT_ANSWER_MODEL, defaults
-from archivist.quota import UsageCounters
-from archivist.stages import Stages
+from archibot import judging, runs
+from archibot.engine import RECONCILE_PATH, STAGE_PATH, Engine
+from archibot.evaluation import load_bank
+from archibot.models import ModelClient
+from archibot.preferences import DEFAULT_ANSWER_MODEL, defaults
+from archibot.quota import UsageCounters
+from archibot.stages import Stages
 from tests.fake_docstore import FakeDocStore
 from tests.fakes import FakeStore
 from tests.runs.test_judging import V1, make_index, snapshot, verdict

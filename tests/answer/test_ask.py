@@ -6,10 +6,10 @@ import sys
 import pytest
 from fastapi.testclient import TestClient
 
-from archivist import answer as ans
-from archivist import index as ix
-from archivist.api import Settings, create_app
-from archivist.models import Busy, ConfigError, ModelClient, ModelFailure, Rejected
+from archibot import answer as ans
+from archibot import index as ix
+from archibot.api import Settings, create_app
+from archibot.models import Busy, ConfigError, ModelClient, ModelFailure, Rejected
 from tests.fakes import EMBED, FALLBACK, PRIMARY, FakeClock, FakeTransport
 
 OWNER = "owner@example.com"
@@ -279,7 +279,7 @@ def test_f3_client_built_once_and_config_error_logged_once(monkeypatch, caplog):
     import threading
     import time
 
-    from archivist import api
+    from archibot import api
 
     built = []
 

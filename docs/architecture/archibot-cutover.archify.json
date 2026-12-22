@@ -6,7 +6,7 @@
     "quality_profile": "showcase",
     "output": "docs/architecture/archibot-cutover.archify.html",
     "repository": {
-      "url": "https://github.com/issacamara/archivist.git",
+      "url": "https://github.com/issacamara/archibot.git",
       "provider": "github",
       "revision": "7356639fff74ea787588d271a2f861db01c2e85d"
     }

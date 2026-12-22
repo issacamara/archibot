@@ -6,8 +6,8 @@ import urllib.error
 import pytest
 from pydantic import BaseModel
 
-from archivist import models
-from archivist.models import (
+from archibot import models
+from archibot.models import (
     ConfigError,
     ModelClient,
     ModelFailure,

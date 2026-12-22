@@ -7,15 +7,15 @@ from datetime import UTC, datetime
 
 import pytest
 
-from archivist import answer as answer_mod
-from archivist import index as ix
-from archivist import judging, runs
-from archivist.catalog import ModelInfo, Snapshot
-from archivist.evaluation import load_bank
-from archivist.models import ModelFailure
-from archivist.preferences import DEFAULT_ANSWER_MODEL, DEFAULT_JUDGE_MODEL, defaults
-from archivist.quota import QuotaExhausted, UsageCounters
-from archivist.scoring import WEIGHTS, group_of
+from archibot import answer as answer_mod
+from archibot import index as ix
+from archibot import judging, runs
+from archibot.catalog import ModelInfo, Snapshot
+from archibot.evaluation import load_bank
+from archibot.models import ModelFailure
+from archibot.preferences import DEFAULT_ANSWER_MODEL, DEFAULT_JUDGE_MODEL, defaults
+from archibot.quota import QuotaExhausted, UsageCounters
+from archibot.scoring import WEIGHTS, group_of
 from tests.fake_docstore import FakeDocStore
 from tests.fakes import FakeStore, FakeTransport
 from tests.usage_fakes import FakeUsageStore

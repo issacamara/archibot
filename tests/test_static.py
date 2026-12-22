@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from archivist.api import Settings, create_app
+from archibot.api import Settings, create_app
 
 OWNER = "owner@example.com"
 IAP = {"X-Goog-Authenticated-User-Email": f"accounts.google.com:{OWNER}"}

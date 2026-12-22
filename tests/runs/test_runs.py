@@ -6,11 +6,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from archivist import index_pins, ingest, runs
-from archivist.docstore import CommitExhausted, FirestoreDocStore
-from archivist.evaluation import load_bank
-from archivist.index_pins import PinRegistry
-from archivist.preferences import defaults
+from archibot import index_pins, ingest, runs
+from archibot.docstore import CommitExhausted, FirestoreDocStore
+from archibot.evaluation import load_bank
+from archibot.index_pins import PinRegistry
+from archibot.preferences import defaults
 from tests.fake_docstore import FakeDocStore
 from tests.fakes import FakeStore
 
@@ -505,7 +505,7 @@ def test_firestore_store_raises_commit_exhausted_when_attempts_run_out(monkeypat
     other callback ValueErrors still pass through unchanged."""
     from google.cloud import firestore
 
-    from archivist import docstore
+    from archibot import docstore
 
     calls = []
 

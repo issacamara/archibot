@@ -8,12 +8,12 @@ and a near-miss review. Every state is scanned with axe."""
 import pytest
 from playwright.sync_api import expect
 
-from archivist import judging
-from archivist.engine import Engine
-from archivist.models import ModelClient
-from archivist.preferences import DEFAULT_ANSWER_MODEL
-from archivist.runs import RunService
-from archivist.stages import Stages
+from archibot import judging
+from archibot.engine import Engine
+from archibot.models import ModelClient
+from archibot.preferences import DEFAULT_ANSWER_MODEL
+from archibot.runs import RunService
+from archibot.stages import Stages
 from tests.e2e.conftest import OWNER
 from tests.e2e.test_evaluations import no_overflow
 from tests.e2e.test_journeys import scan

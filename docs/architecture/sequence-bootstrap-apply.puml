@@ -31,6 +31,7 @@ OWN -> ENV : store BOOTSTRAP_SA_KEY, BOOTSTRAP_BILLING_ACCOUNT_ID
 OWN -> PRE : gh workflow run --ref development (stage, expected commit); the file at development runs, not the stub
 OWN -> OWN : run head branch is development, head SHA equals the recorded SHA, jobs are preflight, plan, apply
 PRE -> PRE : check ref development and triggering_actor
+PRE -> PRE : assert workflow SHA, run SHA and expected commit are identical
 PRE -> PRE : static checks (no external data, provisioner, module, override or tfvars file)
 PRE -> PRE : compare HEAD with expected commit (stops accidental drift only)
 alt any mismatch

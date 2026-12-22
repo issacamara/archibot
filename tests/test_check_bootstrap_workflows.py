@@ -466,3 +466,47 @@ def test_no_false_positives_on_named_secrets_and_literals():
 def test_apply_workflow_named_secrets_are_not_flagged():
     text = (ROOT / APPLY).read_text(encoding="utf-8")
     assert cbw.check_text(APPLY, text) == []
+
+
+# Run-identity assertion in the preflight job (design section 12.6 and 12.11 Q5)
+def _real_apply():
+    return (ROOT / APPLY).read_text(encoding="utf-8")
+
+
+def test_real_apply_preflight_has_the_run_identity_step():
+    assert cbw.check_apply_preflight(APPLY, _real_apply()) == []
+
+
+def test_apply_preflight_identity_removal_is_rejected():
+    text = _real_apply()
+    for old, new, needle in (
+        (" --require-run-identity", "", "--require-run-identity"),
+        (
+            "          GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}\n",
+            "",
+            "GITHUB_WORKFLOW_SHA",
+        ),
+        ("          GITHUB_SHA: ${{ github.sha }}\n", "", "GITHUB_SHA"),
+        (
+            "EXPECTED_COMMIT: ${{ inputs.expected_commit }}",
+            "EXPECTED_COMMIT: x",
+            "EXPECTED_COMMIT",
+        ),
+    ):
+        assert old in text, old
+        problems = cbw.check_apply_preflight(APPLY, text.replace(old, new, 1))
+        assert any(needle in p for p in problems), (old, problems)
+
+
+def test_apply_preflight_expression_in_run_is_rejected():
+    text = _real_apply().replace(
+        '--expected-commit "$EXPECTED_COMMIT"',
+        "--expected-commit ${{ inputs.expected_commit }}",
+        1,
+    )
+    assert any("in run" in p for p in cbw.check_apply_preflight(APPLY, text))
+
+
+def test_apply_without_a_preflight_script_step_is_rejected():
+    text = _real_apply().replace("preflight.py", "other.py")
+    assert cbw.check_apply_preflight(APPLY, text)

@@ -73,6 +73,33 @@ resource "google_storage_bucket" "state" {
     }
   }
 
+  # Backstop for stored bootstrap plans (ADR-012): lifecycle runs asynchronously, so the apply job
+  # still enforces plan age itself. The 30 day rule above remains for every other prefix.
+  lifecycle_rule {
+    condition {
+      age            = 1
+      matches_prefix = ["bootstrap-plans/"]
+      with_state     = "LIVE"
+    }
+    action {
+      type = "Delete"
+    }
+  }
+
+  lifecycle_rule {
+    condition {
+      days_since_noncurrent_time = 1
+      matches_prefix             = ["bootstrap-plans/"]
+    }
+    action {
+      type = "Delete"
+    }
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+
   depends_on = [google_project_service.apis]
 }
 

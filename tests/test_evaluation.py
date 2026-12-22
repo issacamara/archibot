@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from archivist.api import Settings, create_app
-from archivist.evaluation import load_bank, parse_bank
+from archibot.api import Settings, create_app
+from archibot.evaluation import load_bank, parse_bank
 from tests.fakes import FakeEntryStore
 
 OWNER = "owner@example.com"

@@ -11,12 +11,12 @@ states, which stage ran how many times), never on timing.
 
 import pytest
 
-from archivist import ingest
-from archivist.engine import STAGE_PATH
-from archivist.index_pins import PinRegistry
-from archivist.models import ModelFailure
-from archivist.preferences import DEFAULT_ANSWER_MODEL, DEFAULT_JUDGE_MODEL
-from archivist.quota import QuotaExhausted
+from archibot import ingest
+from archibot.engine import STAGE_PATH
+from archibot.index_pins import PinRegistry
+from archibot.models import ModelFailure
+from archibot.preferences import DEFAULT_ANSWER_MODEL, DEFAULT_JUDGE_MODEL
+from archibot.quota import QuotaExhausted
 from tests.fakes import FakeStore
 from tests.integration.harness import (
     OTHER,

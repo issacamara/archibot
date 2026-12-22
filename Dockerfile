@@ -33,9 +33,9 @@ ENV PATH="/app/.venv/bin:$PATH" \
 ARG BUILD_SHA=unknown
 ENV BUILD_SHA=$BUILD_SHA
 COPY --from=deps /app/.venv /app/.venv
-COPY archivist/ archivist/
+COPY archibot/ archibot/
 COPY --from=web /web/dist /app/web/dist
 USER 10001
-# The ingest job overrides this command with: python -m archivist.ingest
+# The ingest job overrides this command with: python -m archibot.ingest
 # --no-access-log keeps query strings out of logs; the app prints its own metadata line.
-CMD ["sh", "-c", "exec uvicorn --factory archivist.api:create_app --host 0.0.0.0 --port ${PORT} --no-access-log"]
+CMD ["sh", "-c", "exec uvicorn --factory archibot.api:create_app --host 0.0.0.0 --port ${PORT} --no-access-log"]

@@ -7,7 +7,7 @@
 - Status: Proposed (needs the human architecture decision on the PR head)
 - Amends: [ADR-007](ADR-007-free-gemini-api-primary-and-fallback.md). With `model_backend = "openrouter"` this ADR replaces ADR-007's generation and embeddings clauses; ADR-007 stays valid for `gemini_api` and `vertex`
 - Amended by: [ADR-010](ADR-010-paid-openrouter-embedding-model.md) (embeddings model: the free NVIDIA embedding model failed content screening; a paid OpenRouter embedding model replaces it)
-- Related: [SAD](../sad-archivist.md), issue #55, ADR-002, BR-002, BR-011, BR-012, T13
+- Related: [SAD](../sad-archibot.md), issue #55, ADR-002, BR-002, BR-011, BR-012, T13
 
 ## Context
 
@@ -33,7 +33,7 @@ Generation (`POST /api/v1/chat/completions`, a two-passage question asking for `
 | `google/gemma-4-26b-a4b-it:free` | invalid JSON | client error |
 | `google/gemma-4-31b-it:free` | 503 provider error | 504 timeout |
 
-The code keeps `EMBEDDING_DIMS = 768`, so the index and runtime contract (ADR-002, `archivist.index`) need no change. Free endpoints are rate limited (numbers not published) and free providers log inputs; the NVIDIA free endpoint says it uses them to improve NVIDIA products and asks not to send confidential or personal data.
+The code keeps `EMBEDDING_DIMS = 768`, so the index and runtime contract (ADR-002, `archibot.index`) need no change. Free endpoints are rate limited (numbers not published) and free providers log inputs; the NVIDIA free endpoint says it uses them to improve NVIDIA products and asks not to send confidential or personal data.
 
 ## Decision
 
@@ -41,7 +41,7 @@ The code keeps `EMBEDDING_DIMS = 768`, so the index and runtime contract (ADR-00
 - Generation: primary `nvidia/nemotron-3.5-super-vl:free`, fallback `baidu/ernie-5.5-flash-preview:free` (`primary_model_id`, `fallback_model_id`). `particle-ai/particle-1:free` is the configured alternative fallback. Same fallback rules, timeouts (primary 20 s, fallback 30 s), backoff flags, `busy`, daily ask cap and server-built citations as ADR-007. Structured output is requested with `response_format` `json_schema` (strict); the reply is always parsed and validated by the existing schema check, and a malformed reply counts as a failure that triggers the fallback. Chunk IDs the model returns are still kept only if they were in the retrieved set (BR-002).
 - Embeddings: one model for index and queries, `nvidia/nemotron-3.5-embed-1b:free` by default (`embedding_model_id`; the 8B model is a configuration alternative), requested with `dimensions: 768`, L2-normalised as today. The manifest still records model and dims and the app still refuses an index whose model differs. The same text format is embedded for passages and questions because the API has no task parameter; retrieval quality on known questions is checked after the first ingest (issue #24 evidence).
 - Key: secret container `openrouter-api-key` created by Terraform without a value (the owner adds the version, as for `gemini-api-key`), injected as `OPENROUTER_API_KEY` into the service and the ingest job only when the secret is ready and the backend is `openrouter`. Never logged or sent to the browser; the `gemini-api-key` secret is unused with this backend.
-- New OpenRouter transport in `archivist.models` implementing generation and embeddings: HTTP 429 maps to `rate`/`quota`, 5xx and timeouts to `server`/`timeout`, 402/403/410 and other 4xx to a non-retryable `Rejected` (a 410 or 404 means the model was withdrawn and is logged as such, without the input). No input, output or key is logged.
+- New OpenRouter transport in `archibot.models` implementing generation and embeddings: HTTP 429 maps to `rate`/`quota`, 5xx and timeouts to `server`/`timeout`, 402/403/410 and other 4xx to a non-retryable `Rejected` (a 410 or 404 means the model was withdrawn and is logged as such, without the input). No input, output or key is logged.
 
 ## Data use and risk
 

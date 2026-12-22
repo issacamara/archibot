@@ -442,7 +442,7 @@ resource "google_cloud_run_v2_job" "ingest" {
 
       containers {
         image   = var.image
-        command = ["python", "-m", "archivist.ingest"]
+        command = ["python", "-m", "archibot.ingest"]
 
         resources {
           limits = {

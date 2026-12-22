@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from archivist import engine
+from archibot import engine
 from scripts import deploy_worker as w
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -117,7 +117,7 @@ def test_command_contract():
                     "command": ["uvicorn"],
                     "args": [
                         "--factory",
-                        "archivist.worker_app:create_app",
+                        "archibot.worker_app:create_app",
                         "--port",
                         "8080",
                     ],
@@ -211,7 +211,7 @@ def test_worker_job_structure(name):
     assert idx == sorted(idx)  # contract and denied calls precede the shift
     deploy = steps[idx[1]]["run"]
     assert "--no-traffic" in deploy and "--command=uvicorn" in deploy
-    assert "--factory,archivist.worker_app:create_app" in deploy
+    assert "--factory,archibot.worker_app:create_app" in deploy
     rollback = steps[idx[5]]
     assert rollback["if"] == "failure()"
     assert "$API_PREVIOUS" in rollback["run"] and "WORKER_PREVIOUS" in rollback["run"]

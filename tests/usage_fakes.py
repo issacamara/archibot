@@ -1,4 +1,4 @@
-"""In-memory archivist.quota.UsageStore with the same atomic reserve rule."""
+"""In-memory archibot.quota.UsageStore with the same atomic reserve rule."""
 
 import threading
 

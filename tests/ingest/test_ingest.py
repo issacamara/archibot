@@ -2,9 +2,9 @@ import logging
 
 import pytest
 
-from archivist import index as ix
-from archivist import ingest as ing
-from archivist.models import ConfigError
+from archibot import index as ix
+from archibot import ingest as ing
+from archibot.models import ConfigError
 from tests.fakes import EMBED, FakeClock, FakeStore, make_client
 from tests.ingest.pdfs import build
 
@@ -93,7 +93,7 @@ def test_ac4_embedding_model_mismatch_refused_before_any_write():
 
 def test_ac5_log_has_counts_and_no_corpus_text(caplog):
     store = store_with(build())
-    with caplog.at_level(logging.INFO, logger="archivist.ingest"):
+    with caplog.at_level(logging.INFO, logger="archibot.ingest"):
         go(store)
     text = caplog.text
     assert "chunks=5" in text and "outline_coverage=100.0%" in text
@@ -121,7 +121,7 @@ def test_idempotent_rerun_writes_nothing():
 
 
 def test_busy_is_retried_with_backoff_then_succeeds():
-    from archivist.models import ModelFailure
+    from archibot.models import ModelFailure
 
     clock = FakeClock()
     client, tr = make_client({EMBED: [ModelFailure("rate"), OK]}, clock)
@@ -137,7 +137,7 @@ def test_429_from_the_real_sdk_error_class_backs_off_and_succeeds():
 
     from google.genai import errors
 
-    from archivist.models import GenaiTransport, ModelClient
+    from archibot.models import GenaiTransport, ModelClient
 
     calls = []
 
@@ -159,7 +159,7 @@ def test_429_from_the_real_sdk_error_class_backs_off_and_succeeds():
 
 
 def test_busy_beyond_bounded_wait_fails_and_keeps_progress(monkeypatch):
-    from archivist.models import ModelFailure
+    from archibot.models import ModelFailure
 
     monkeypatch.setattr(ing, "EMBED_BATCH", 3)  # 5 chunks -> 2 batches
     clock = FakeClock()
@@ -201,7 +201,7 @@ def test_main_requires_edition():
 def test_main_unexpected_error_is_nonzero_without_message(monkeypatch, caplog):
     monkeypatch.setenv("CORPUS_BUCKET", "b")
     monkeypatch.setattr(ix, "GcsStore", lambda b: 1 / 0)
-    monkeypatch.setattr("archivist.models.from_env", lambda: object())
+    monkeypatch.setattr("archibot.models.from_env", lambda: object())
     assert ing.main(["--edition", "x"]) == 1
     assert "ZeroDivisionError" in caplog.text
 
@@ -211,7 +211,7 @@ def test_config_error_is_nonzero(monkeypatch):
         raise ConfigError("missing env: GEMINI_API_KEY")
 
     monkeypatch.setenv("CORPUS_BUCKET", "b")
-    monkeypatch.setattr("archivist.models.from_env", boom)
+    monkeypatch.setattr("archibot.models.from_env", boom)
     assert ing.main(["--edition", "x"]) == 1
 
 
@@ -281,7 +281,7 @@ def test_f2_too_many_unlabelled_pages_fails_naming_physical_pages():
 
 def test_f2_unlabelled_pages_are_logged_via_coverage(caplog):
     store = store_with(build(label_from=1, extra=13))
-    with caplog.at_level(logging.INFO, logger="archivist.ingest"):
+    with caplog.at_level(logging.INFO, logger="archibot.ingest"):
         go(store)
     assert "page_label_coverage=95.0%" in caplog.text
 
@@ -309,7 +309,7 @@ def test_f4_entries_sharing_a_page_keep_both_titles():
 
 def test_f4_merged_count_is_logged(caplog):
     store = store_with(build(same_page=True))
-    with caplog.at_level(logging.INFO, logger="archivist.ingest"):
+    with caplog.at_level(logging.INFO, logger="archibot.ingest"):
         go(store)
     assert "merged_outline_entries=" in caplog.text
     assert "text_page_coverage=100.0%" in caplog.text
@@ -317,7 +317,7 @@ def test_f4_merged_count_is_logged(caplog):
 
 def test_f5_busy_wall_clock_cap_and_honest_message():
     clock = FakeClock()
-    from archivist.models import ModelFailure
+    from archibot.models import ModelFailure
 
     client, _ = make_client({EMBED: [ModelFailure("quota")]}, clock)
     store = store_with(build())
@@ -365,7 +365,7 @@ def test_f1_manifest_dims_from_vectors_and_loader_checks_length():
 
 
 def test_f1_ingest_embeds_documents_at_shared_dims_normalised():
-    from archivist.models import EMBEDDING_DIMS
+    from archibot.models import EMBEDDING_DIMS
 
     client, tr = make_client()
     store = store_with(build())
@@ -384,12 +384,12 @@ def test_f8_stale_work_is_cleaned_after_success():
 
 @pytest.mark.parametrize("code", [402, 422])
 def test_embed_rejected_logs_status_and_model_only(caplog, code):
-    from archivist.models import ModelClient, OpenRouterTransport
+    from archibot.models import ModelClient, OpenRouterTransport
 
     secret, key = "SENTINEL-TEXT", "SENTINEL-KEY"
     post = lambda *a: (code, {"error": {"message": f"{secret} {key}"}})  # noqa: E731
     client = ModelClient(OpenRouterTransport(key, post), "p", "f", "baai/bge-m3")
-    with caplog.at_level(logging.INFO, logger="archivist.ingest"):
+    with caplog.at_level(logging.INFO, logger="archibot.ingest"):
         with pytest.raises(Exception) as e:
             ing.embed_with_resume(FakeStore(), client, "k", [secret])
     assert (

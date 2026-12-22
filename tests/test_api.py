@@ -10,14 +10,14 @@ import yaml
 from fastapi import Depends
 from fastapi.testclient import TestClient
 
-from archivist.api import (
+from archibot.api import (
     AskRequest,
     EntryUpdate,
     Settings,
     create_app,
     enforce_ask_cap,
 )
-from archivist.index import IndexState, Passage
+from archibot.index import IndexState, Passage
 from tests.fakes import FakeEntryStore
 
 OWNER = "owner@example.com"
@@ -344,7 +344,7 @@ def test_no_log_line_contains_request_text(client, capfd, caplog):
 def test_app_logs_info_in_a_fresh_process_like_uvicorn_factory():
     # Production condition: new interpreter, root logger at its WARNING default.
     code = (
-        "from archivist.api import Settings, create_app;"
+        "from archibot.api import Settings, create_app;"
         "from tests.fakes import FakeEntryStore;"
         "create_app(Settings(frozenset(), 5), entry_store=FakeEntryStore())"
     )
@@ -353,7 +353,7 @@ def test_app_logs_info_in_a_fresh_process_like_uvicorn_factory():
         capture_output=True, text=True, check=True,
         env={"PATH": "", "ASK_TOP_K": "7", "ASK_MIN_SCORE": "0.4"},
     )  # fmt: skip
-    assert "INFO archivist.api ask_tuning min_score=0.4 top_k=7" in r.stderr
+    assert "INFO archibot.api ask_tuning min_score=0.4 top_k=7" in r.stderr
 
 
 # contract: the Error envelope for every error the app returns (#47 D5)
@@ -451,7 +451,7 @@ def test_models_match_contract():
 
 
 def test_error_codes_match_contract():
-    from archivist.api import ERROR_CODES
+    from archibot.api import ERROR_CODES
 
     spec = yaml.safe_load(CONTRACT.read_text())["components"]["schemas"]["Error"]
     assert set(ERROR_CODES) == set(spec["properties"]["error"]["enum"])

@@ -132,7 +132,7 @@ variable "evaluation_daily_limit" {
 }
 
 variable "evaluation_lease_ttl_seconds" {
-  description = "Stage lease lifetime of the evaluation engine. Must equal archivist.engine.LEASE_TTL_S (600); tests/test_infra_worker_contract.py fails when they differ. The worker timeout and queue retry spacing are checked against it."
+  description = "Stage lease lifetime of the evaluation engine. Must equal archibot.engine.LEASE_TTL_S (600); tests/test_infra_worker_contract.py fails when they differ. The worker timeout and queue retry spacing are checked against it."
   type        = number
   default     = 600
 

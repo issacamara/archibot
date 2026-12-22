@@ -16,12 +16,12 @@ import sys
 import urllib.error
 import urllib.request
 
-# archivist.engine.LEASE_TTL_S; tests/test_deploy_worker.py fails when the two differ.
+# archibot.engine.LEASE_TTL_S; tests/test_deploy_worker.py fails when the two differ.
 LEASE_TTL_S = 600
 STAGE_PATH = "/internal/evaluation-stage"
 RECONCILE_PATH = "/internal/evaluation-reconcile"
 COMMAND = ["uvicorn"]
-ARGS_HEAD = ["--factory", "archivist.worker_app:create_app"]
+ARGS_HEAD = ["--factory", "archibot.worker_app:create_app"]
 INVOKER = "roles/run.invoker"
 PUBLIC_MEMBERS = ("allUsers", "allAuthenticatedUsers")
 DENIED = (

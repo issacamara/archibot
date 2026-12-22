@@ -3,7 +3,7 @@
 import pytest
 from playwright.sync_api import expect
 
-from archivist.preferences import DEFAULT_ANSWER_MODEL
+from archibot.preferences import DEFAULT_ANSWER_MODEL
 from tests.e2e.test_journeys import scan
 from tests.test_model_catalog import FALLBACK, PAID, listing, row
 

@@ -1,8 +1,8 @@
 import pytest
 from pydantic import ValidationError
 
-from archivist.evaluation import load_bank
-from archivist.scoring import (
+from archibot.evaluation import load_bank
+from archibot.scoring import (
     WEIGHTS,
     Assessment,
     Dimension,

@@ -28,7 +28,7 @@
    "id": "svc",
    "type": "backend",
    "label": "Cloud Run service",
-   "sublabel": "archivist"
+   "sublabel": "archibot"
   },
   {
    "id": "cand",

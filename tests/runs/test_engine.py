@@ -6,9 +6,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from archivist import runs
-from archivist.engine import RECONCILE_PATH, STAGE_PATH
-from archivist.models import ModelFailure
+from archibot import runs
+from archibot.engine import RECONCILE_PATH, STAGE_PATH
+from archibot.models import ModelFailure
 from tests.runs.engine_env import ANSWER_OK, FB, OWNER, Crash, Env
 
 

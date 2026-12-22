@@ -9,9 +9,9 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from archivist import entries
-from archivist.api import Settings, create_app
-from archivist.index import IndexState, Passage
+from archibot import entries
+from archibot.api import Settings, create_app
+from archibot.index import IndexState, Passage
 from tests.fakes import FakeEntryStore
 
 OWNER = "owner@example.com"
@@ -64,7 +64,7 @@ class Firestore:
     """Real FirestoreStore on the emulator, in a unique collection-clean state."""
 
     def __new__(cls):
-        store = entries.FirestoreStore("test-archivist")
+        store = entries.FirestoreStore("test-archibot")
         for d in store._col.stream():
             d.reference.delete()
         return store

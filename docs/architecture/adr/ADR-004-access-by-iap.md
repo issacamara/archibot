@@ -7,7 +7,7 @@
 - Status: Accepted
 - Decided by owner in chat, 2026-12-01 (relayed to the architect): Google sign-in through IAP, owner account only
 - Architecture gate: the human decision on the PR head, recorded on the architecture PR, applies to the whole set
-- Related: [SAD](../sad-archivist.md), BRD PR #2, UX PR #3, architecture PR #4, BR-008, BR-015, RK-A, UX-001
+- Related: [SAD](../sad-archibot.md), BRD PR #2, UX PR #3, architecture PR #4, BR-008, BR-015, RK-A, UX-001
 
 ## Context
 

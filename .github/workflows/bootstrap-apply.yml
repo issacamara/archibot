@@ -1,0 +1,411 @@
+# One-time apply of infra/bootstrap (ADR-012, docs/architecture/bootstrap-apply-design.md sections 4 and 5).
+# Safe by construction: manual dispatch only, owner only, development only. It has no effect until the owner
+# creates the bootstrap-dev environment and its secrets and dispatches it (see the PR that added it).
+# It does not create or manage the runner service account, its key, the environment or the secrets.
+# Pinned actions (SHAs and versions copied from the other workflows in this repository):
+#   actions/checkout@3d3c42e5... v7.0.1                    (ci.yml, deploy-dev.yml, terraform-plan.yml)
+#   google-github-actions/auth@7c6bc770... v3.0.0          (deploy-dev.yml, verify-deployer-identity.yml)
+#   hashicorp/setup-terraform@dfe3c3f8... v4.0.1           (deploy-dev.yml, terraform-plan.yml)
+name: Bootstrap apply
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Bootstrap stage to plan and apply
+        required: true
+        type: choice
+        options:
+          - identity-add
+          - identity-prune
+      expected_commit:
+        description: Approved implementation merge commit recorded on issue 126 (40 lowercase hex characters)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: bootstrap-dev
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: github.ref == 'refs/heads/development' && github.triggering_actor == 'issacamara'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Require development and the owner
+        env:
+          RUN_REF: ${{ github.ref }}
+          RUN_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          if [ "$RUN_REF" != "refs/heads/development" ] || [ "$RUN_ACTOR" != "issacamara" ]; then
+            echo "::error::This workflow runs only on development, dispatched by the owner."
+            exit 1
+          fi
+
+      - name: Check out the dispatched commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the guard test dependency
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/preflight-venv"
+          "$RUNNER_TEMP/preflight-venv/bin/python" -m pip install --quiet --disable-pip-version-check pytest==9.2.0
+
+      - name: Run the bootstrap preflight
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/preflight-venv/bin/python" infra/bootstrap/guard/preflight.py \
+            --expected-commit "$EXPECTED_COMMIT" --require-workflow
+
+  plan:
+    needs: preflight
+    if: github.ref == 'refs/heads/development' && github.triggering_actor == 'issacamara'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: bootstrap-dev
+    permissions:
+      contents: read
+    outputs:
+      plan_sha256: ${{ steps.store.outputs.plan_sha256 }}
+      plan_created_epoch: ${{ steps.store.outputs.plan_created_epoch }}
+      plan_prefix: ${{ steps.store.outputs.plan_prefix }}
+    steps:
+      - name: Require development and the owner
+        env:
+          RUN_REF: ${{ github.ref }}
+          RUN_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          if [ "$RUN_REF" != "refs/heads/development" ] || [ "$RUN_ACTOR" != "issacamara" ]; then
+            echo "::error::This workflow runs only on development, dispatched by the owner."
+            exit 1
+          fi
+
+      - name: Check out the dispatched commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the committed variables and map the stage
+        id: vars
+        env:
+          STAGE: ${{ inputs.stage }}
+        run: |
+          set -euo pipefail
+          project_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["project_id"])' infra/bootstrap/workflow/dev.vars.json)
+          if ! [[ "$project_id" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]; then
+            echo "::error::project_id in workflow/dev.vars.json is not a valid project ID."
+            exit 1
+          fi
+          case "$STAGE" in
+            identity-add) retain=true ;;
+            identity-prune) retain=false ;;
+            *)
+              echo "::error::Unknown stage."
+              exit 1
+              ;;
+          esac
+          {
+            echo "bucket=${project_id}-tfstate"
+            echo "retain=${retain}"
+          } >> "$GITHUB_OUTPUT"
+          mkdir -m 700 "$RUNNER_TEMP/bootstrap-work"
+
+      - name: Authenticate with the bootstrap runner key
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          credentials_json: ${{ secrets.BOOTSTRAP_SA_KEY }}
+          cleanup_credentials: true
+
+      - name: Set up the pinned Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.13.5
+          terraform_wrapper: false
+
+      - name: Write the backend override and initialize
+        env:
+          BUCKET: ${{ steps.vars.outputs.bucket }}
+          WORK: ${{ runner.temp }}/bootstrap-work
+        run: |
+          set -euo pipefail
+          if ! gcloud storage ls "gs://${BUCKET}/bootstrap/default.tfstate" > "$WORK/state-check.log" 2>&1; then
+            echo "::error::The bootstrap state object is absent. The owner must upload it first."
+            exit 1
+          fi
+          printf 'terraform {\n  backend "gcs" {\n    bucket = "%s"\n    prefix = "bootstrap"\n  }\n}\n' "$BUCKET" > infra/bootstrap/backend_override.tf
+          if ! (cd infra/bootstrap && terraform init -input=false -no-color -lockfile=readonly) > "$WORK/init.log" 2>&1; then
+            echo "::error::terraform init failed (Terraform output withheld from the public log)."
+            exit 1
+          fi
+
+      - name: Plan the stage
+        env:
+          WORK: ${{ runner.temp }}/bootstrap-work
+          RETAIN: ${{ steps.vars.outputs.retain }}
+          TF_VAR_billing_account_id: ${{ secrets.BOOTSTRAP_BILLING_ACCOUNT_ID }}
+          TF_VAR_github_repository_id: ${{ github.repository_id }}
+          TF_VAR_github_repository_owner_id: ${{ github.repository_owner_id }}
+        run: |
+          set -euo pipefail
+          cd infra/bootstrap
+          if ! terraform plan -input=false -no-color -lock-timeout=60s \
+              -out="$WORK/plan.tfplan" \
+              -var-file=workflow/dev.vars.json \
+              -var "retain_legacy_github_bindings=${RETAIN}" > "$WORK/plan.log" 2>&1; then
+            echo "::error::terraform plan failed (Terraform output withheld from the public log)."
+            exit 1
+          fi
+          if ! terraform show -json "$WORK/plan.tfplan" > "$WORK/plan.json" 2> "$WORK/show.err"; then
+            echo "::error::terraform show failed (Terraform output withheld from the public log)."
+            exit 1
+          fi
+
+      - name: Run the stage guard
+        env:
+          WORK: ${{ runner.temp }}/bootstrap-work
+          STAGE: ${{ inputs.stage }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 infra/bootstrap/guard/guard.py --stage "$STAGE" --plan "$WORK/plan.json" \
+            --repository-id "$REPOSITORY_ID" --owner-id "$OWNER_ID" \
+            > "$WORK/guard-summary.md" 2> "$WORK/guard.err" || rc=$?
+          cat "$WORK/guard-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::The stage guard rejected the plan. Nothing is stored or applied."
+            exit 1
+          fi
+
+      - name: Store the plan privately and publish its hash
+        id: store
+        env:
+          WORK: ${{ runner.temp }}/bootstrap-work
+          BUCKET: ${{ steps.vars.outputs.bucket }}
+          STAGE: ${{ inputs.stage }}
+          COMMIT: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$WORK/plan.tfplan" | cut -d' ' -f1)
+          created=$(date +%s)
+          prefix="bootstrap-plans/${RUN_ID}-${RUN_ATTEMPT}"
+          # Audit record only. It is never read as a control; apply uses the job outputs.
+          python3 -c 'import json,sys; print(json.dumps(dict(commit=sys.argv[1], stage=sys.argv[2], plan_sha256=sys.argv[3], created_epoch=int(sys.argv[4]))))' \
+            "$COMMIT" "$STAGE" "$sha" "$created" > "$WORK/plan-meta.json"
+          if ! gcloud storage cp "$WORK/plan.tfplan" "gs://${BUCKET}/${prefix}.tfplan" > "$WORK/upload.log" 2>&1 \
+              || ! gcloud storage cp "$WORK/plan-meta.json" "gs://${BUCKET}/${prefix}.json" >> "$WORK/upload.log" 2>&1; then
+            echo "::error::Uploading the plan to the private state bucket failed."
+            exit 1
+          fi
+          {
+            echo "plan_sha256=${sha}"
+            echo "plan_created_epoch=${created}"
+            echo "plan_prefix=${prefix}"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo ""
+            echo "Plan SHA-256: \`${sha}\`"
+            echo ""
+            echo "Plan creation time (UTC epoch seconds): \`${created}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove Terraform output, the plan files and the key
+        if: always()
+        env:
+          WORK: ${{ runner.temp }}/bootstrap-work
+        run: |
+          rm -rf -- "$WORK"
+          rm -f -- infra/bootstrap/backend_override.tf
+          rm -f -- "${GOOGLE_APPLICATION_CREDENTIALS:-}" "${GOOGLE_GHA_CREDS_PATH:-}" gha-creds-*.json
+
+  apply:
+    needs: plan
+    if: github.ref == 'refs/heads/development' && github.triggering_actor == 'issacamara'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: bootstrap-dev
+    permissions:
+      contents: read
+    steps:
+      - name: Require development and the owner
+        env:
+          RUN_REF: ${{ github.ref }}
+          RUN_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          if [ "$RUN_REF" != "refs/heads/development" ] || [ "$RUN_ACTOR" != "issacamara" ]; then
+            echo "::error::This workflow runs only on development, dispatched by the owner."
+            exit 1
+          fi
+
+      - name: Check out the dispatched commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the committed variables and map the stage
+        id: vars
+        env:
+          STAGE: ${{ inputs.stage }}
+        run: |
+          set -euo pipefail
+          project_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["project_id"])' infra/bootstrap/workflow/dev.vars.json)
+          if ! [[ "$project_id" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]; then
+            echo "::error::project_id in workflow/dev.vars.json is not a valid project ID."
+            exit 1
+          fi
+          case "$STAGE" in
+            identity-add) retain=true ;;
+            identity-prune) retain=false ;;
+            *)
+              echo "::error::Unknown stage."
+              exit 1
+              ;;
+          esac
+          {
+            echo "bucket=${project_id}-tfstate"
+            echo "retain=${retain}"
+          } >> "$GITHUB_OUTPUT"
+          mkdir -m 700 "$RUNNER_TEMP/bootstrap-work"
+
+      - name: Authenticate with the bootstrap runner key
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          credentials_json: ${{ secrets.BOOTSTRAP_SA_KEY }}
+          cleanup_credentials: true
+
+      - name: Set up the pinned Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.13.5
+          terraform_wrapper: false
+
+      - name: Write the backend override and initialize
+        env:
+          BUCKET: ${{ steps.vars.outputs.bucket }}
+          WORK: ${{ runner.temp }}/bootstrap-work
+        run: |
+          set -euo pipefail
+          printf 'terraform {\n  backend "gcs" {\n    bucket = "%s"\n    prefix = "bootstrap"\n  }\n}\n' "$BUCKET" > infra/bootstrap/backend_override.tf
+          if ! (cd infra/bootstrap && terraform init -input=false -no-color -lockfile=readonly) > "$WORK/init.log" 2>&1; then
+            echo "::error::terraform init failed (Terraform output withheld from the public log)."
+            exit 1
+          fi
+
+      - name: Fetch the plan and verify its hash and age from the job outputs
+        env:
+          WORK: ${{ runner.temp }}/bootstrap-work
+          BUCKET: ${{ steps.vars.outputs.bucket }}
+          PLAN_SHA256: ${{ needs.plan.outputs.plan_sha256 }}
+          PLAN_CREATED_EPOCH: ${{ needs.plan.outputs.plan_created_epoch }}
+          PLAN_PREFIX: ${{ needs.plan.outputs.plan_prefix }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]] \
+              || ! [[ "$PLAN_CREATED_EPOCH" =~ ^[0-9]{10}$ ]] \
+              || ! [[ "$PLAN_PREFIX" =~ ^bootstrap-plans/[0-9]+-[0-9]+$ ]]; then
+            echo "::error::The plan job outputs are missing or malformed."
+            exit 1
+          fi
+          if ! gcloud storage cp "gs://${BUCKET}/${PLAN_PREFIX}.tfplan" "$WORK/plan.tfplan" > "$WORK/fetch.log" 2>&1; then
+            echo "::error::Fetching the stored plan failed."
+            exit 1
+          fi
+          actual=$(sha256sum "$WORK/plan.tfplan" | cut -d' ' -f1)
+          if [ "$actual" != "$PLAN_SHA256" ]; then
+            echo "::error::The stored plan does not match the SHA-256 recorded by the plan job. Nothing applied."
+            exit 1
+          fi
+          now=$(date +%s)
+          age=$((now - PLAN_CREATED_EPOCH))
+          if [ "$age" -lt 0 ] || [ "$age" -gt 86400 ]; then
+            echo "::error::The plan is older than 24 hours (or dated in the future). Re-run the plan job."
+            exit 1
+          fi
+
+      - name: Re-run the stage guard on the saved plan
+        env:
+          WORK: ${{ runner.temp }}/bootstrap-work
+          STAGE: ${{ inputs.stage }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+        run: |
+          set -euo pipefail
+          if ! (cd infra/bootstrap && terraform show -json "$WORK/plan.tfplan") > "$WORK/plan.json" 2> "$WORK/show.err"; then
+            echo "::error::terraform show failed (Terraform output withheld from the public log)."
+            exit 1
+          fi
+          rc=0
+          python3 infra/bootstrap/guard/guard.py --stage "$STAGE" --plan "$WORK/plan.json" \
+            --repository-id "$REPOSITORY_ID" --owner-id "$OWNER_ID" \
+            > "$WORK/guard-summary.md" 2> "$WORK/guard.err" || rc=$?
+          cat "$WORK/guard-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::The stage guard rejected the saved plan. Nothing applied."
+            exit 1
+          fi
+
+      - name: Apply the saved plan
+        env:
+          WORK: ${{ runner.temp }}/bootstrap-work
+        run: |
+          set -euo pipefail
+          if ! (cd infra/bootstrap && terraform apply -input=false -no-color -lock-timeout=60s "$WORK/plan.tfplan") > "$WORK/apply.log" 2>&1; then
+            echo "::error::terraform apply failed (Terraform output withheld). The stored plan is kept for diagnosis. Do not retry this job."
+            exit 1
+          fi
+
+      - name: Delete every generation of the stored plan
+        env:
+          WORK: ${{ runner.temp }}/bootstrap-work
+          BUCKET: ${{ steps.vars.outputs.bucket }}
+          PLAN_PREFIX: ${{ needs.plan.outputs.plan_prefix }}
+        run: |
+          set -euo pipefail
+          gcloud storage rm --all-versions "gs://${BUCKET}/${PLAN_PREFIX}.tfplan" "gs://${BUCKET}/${PLAN_PREFIX}.json" > "$WORK/delete.log" 2>&1 || true
+          if gcloud storage ls --all-versions "gs://${BUCKET}/${PLAN_PREFIX}.*" > "$WORK/verify-delete.log" 2>&1; then
+            echo "::error::A stored plan object generation remains. Delete it manually."
+            exit 1
+          fi
+
+      - name: Require no drift after the apply
+        env:
+          WORK: ${{ runner.temp }}/bootstrap-work
+          RETAIN: ${{ steps.vars.outputs.retain }}
+          TF_VAR_billing_account_id: ${{ secrets.BOOTSTRAP_BILLING_ACCOUNT_ID }}
+          TF_VAR_github_repository_id: ${{ github.repository_id }}
+          TF_VAR_github_repository_owner_id: ${{ github.repository_owner_id }}
+        run: |
+          set -euo pipefail
+          rc=0
+          (cd infra/bootstrap && terraform plan -detailed-exitcode -input=false -no-color -lock-timeout=60s \
+            -var-file=workflow/dev.vars.json \
+            -var "retain_legacy_github_bindings=${RETAIN}") > "$WORK/drift.log" 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::The post-apply drift check did not exit 0 (exit code ${rc})."
+            exit 1
+          fi
+          echo "Post-apply drift check passed (exit 0)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove Terraform output, the plan files and the key
+        if: always()
+        env:
+          WORK: ${{ runner.temp }}/bootstrap-work
+        run: |
+          rm -rf -- "$WORK"
+          rm -f -- infra/bootstrap/backend_override.tf
+          rm -f -- "${GOOGLE_APPLICATION_CREDENTIALS:-}" "${GOOGLE_GHA_CREDS_PATH:-}" gha-creds-*.json

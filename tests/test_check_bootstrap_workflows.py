@@ -262,13 +262,86 @@ def test_discovery_finds_workflows_and_actions(tmp_path):
     (tmp_path / "x/y/action.yaml").write_text(
         "runs:\n  using: composite\n  steps: []\n"
     )
-    (tmp_path / "node_modules/z").mkdir(parents=True)
-    (tmp_path / "node_modules/z/action.yml").write_text("bad: [")
+    (tmp_path / ".git/hooks").mkdir(parents=True)
+    (tmp_path / ".git/hooks/action.yml").write_text("bad: [")
     assert cbw.discover(tmp_path) == [
         ".github/workflows/a.yml",
         ".github/workflows/b.yaml",
         "x/y/action.yaml",
     ]
+
+
+def test_discovery_does_not_skip_directories_a_local_uses_can_reach(tmp_path):
+    reachable = ("venv", ".venv", "node_modules", ".terraform", "__pycache__")
+    for name in reachable:
+        (tmp_path / name / "pkg").mkdir(parents=True)
+        (tmp_path / name / "pkg/action.yml").write_text(
+            "runs:\n  using: composite\n  steps: []\n"
+        )
+    assert cbw.discover(tmp_path) == sorted(f"{n}/pkg/action.yml" for n in reachable)
+
+
+def test_composite_action_in_a_skipped_name_directory_is_checked(tmp_path):
+    (tmp_path / ".venv/lib").mkdir(parents=True)
+    (tmp_path / ".venv/lib/action.yml").write_text(
+        "runs:\n  using: composite\n  steps:\n    - run: echo bootstrap-dev\n      shell: bash\n"
+    )
+    files, problems = cbw.check_repo(tmp_path)
+    assert files == [".venv/lib/action.yml"] and problems
+
+
+WHOLE_CONTEXT = (
+    "${{ secrets }}",
+    "${{secrets}}",
+    "${{ toJSON(secrets) }}",
+    "${{ toJSON((secrets)) }}",
+    "${{ tojson( ( secrets ) ) }}",
+    "${{ format('{0}', secrets) }}",
+    "${{ fromJSON(toJSON(secrets)).BOOTSTRAP_SA_KEY }}",
+    "${{ secrets || '' }}",
+    "${{ inputs.x && secrets }}",
+    "${{ SECRETS }}",
+)
+
+
+def test_whole_secrets_context_fails_in_run_with_and_env():
+    for expr in WHOLE_CONTEXT:
+        assert run(wf(extra=f"      - run: echo '{expr}'")), expr
+        assert run(
+            wf(extra=f"      - uses: ./x\n        with:\n          s: {expr}")
+        ), expr
+        assert run(wf(extra=f"      - run: echo\n        env:\n          S: {expr}")), (
+            expr
+        )
+
+
+def test_whole_secrets_context_fails_in_a_bare_if_expression():
+    assert run(wf(extra="      - run: echo\n        if: toJSON(secrets) != ''"))
+    assert run(wf(extra="      - run: echo\n        if: format('{0}', secrets) != ''"))
+
+
+def test_whole_secrets_context_fails_in_the_apply_workflow_and_in_actions():
+    assert run(
+        wf(extra="      - run: echo\n        env:\n          S: ${{ secrets }}"), APPLY
+    )
+    action = "runs:\n  using: composite\n  steps:\n    - run: echo ${{ toJSON(secrets) }}\n      shell: bash\n"
+    assert cbw.check_text(".github/actions/x/action.yml", action)
+
+
+def test_named_secrets_and_lookalikes_do_not_trip_the_whole_context_rule():
+    for expr in (
+        "${{ secrets.GITHUB_TOKEN }}",
+        "${{ secrets['GITHUB_TOKEN'] }}",
+        "${{ github.token }}",
+        "${{ vars.secrets }}",
+        "${{ inputs.secrets }}",
+        "${{ format('{0}', 'secrets') }}",
+        "${{ 'the secrets are safe' }}",
+    ):
+        text = wf(extra=f"      - run: echo hi\n        env:\n          S: {expr}")
+        assert run(text) == [], expr
+    # A key or prose that merely says secrets is not an expression.
+    assert run(wf(extra="      - name: Check secrets\n        run: echo secrets")) == []
 
 
 def test_repo_scan_reports_violation(tmp_path):

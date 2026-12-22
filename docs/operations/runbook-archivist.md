@@ -63,7 +63,7 @@ terraform output
 
 **If you applied bootstrap before `archivistPlannerExtra` existed**, re-apply it for each environment (`terraform apply -var-file=env/$ENV.tfvars`); until then the plan job fails at refresh with permission errors.
 
-**Move bootstrap state into its bucket** (optional but recommended, so the state is versioned):
+**Move bootstrap state into its bucket** (optional but recommended for a first bootstrap, so the state is versioned). **Warning: never do this, and never run Terraform in this directory with the old local state, for an environment that has been through the section 2.1 cutover (dev).** After that cutover the remote object `gs://<project>-tfstate/bootstrap/default.tfstate` is the source of truth, the local `terraform.tfstate` and any local backend config are stale, and `terraform init -migrate-state` with them can overwrite the newer remote state. The local path stays valid only for a first bootstrap of an environment with no remote state yet, such as prod:
 
 ```sh
 cat > backend_override.tf <<EOF
@@ -77,13 +77,13 @@ EOF
 terraform init -migrate-state      # answer yes
 ```
 
-Repeat sections 2 to 4 for `prod` when you promote (section 9); the dev apply of `infra/app` needs prod bootstrap first only if you set `prod_deployer_email`.
+Repeat section 2 (not 2.1, which is the dev-only cutover; prod bootstrap stays a manual owner step) and sections 3 and 4 for `prod` when you promote (section 9); the dev apply of `infra/app` needs prod bootstrap first only if you set `prod_deployer_email`.
 
 ### 2.1 Dev identity cutover through the Bootstrap apply workflow (`bootstrap-dev`)
 
 Issue #137, epic #128. Sources: [ADR-012 bootstrap-apply-from-github-actions](../architecture/adr/ADR-012-bootstrap-apply-from-github-actions.md) (not the evaluation ADR-012 cited in 10.8), [bootstrap-apply-design.md](../architecture/bootstrap-apply-design.md) (sections 2.2 to 3, 5, 6 and 7, referred to below as "design"), [ADR-011](../architecture/adr/ADR-011-archibot-identity.md), `.github/workflows/bootstrap-apply.yml`.
 
-This section moves the **dev** Workload Identity provider from the slug-based condition to the numeric repository and owner IDs. You do it with the manually dispatched, approval-gated workflow **Bootstrap apply** (`bootstrap-apply.yml`), not with local Terraform. The local steps of section 2 stay valid for a first bootstrap and are the documented fallback (ADR-005); do not run Terraform locally as part of this cutover. Prod is out of scope (design D1). Every command is for your own login (`gcloud auth login`, `gh auth login`). No agent creates or reads the key, the secrets or the billing account ID. The document uses `<PLACEHOLDERS>` only; never write a real key, billing account ID or secret into Git, an issue, a PR, a chat or a shell history you share.
+This section moves the **dev** Workload Identity provider from the slug-based condition to the numeric repository and owner IDs. You do it with the manually dispatched, approval-gated workflow **Bootstrap apply** (`bootstrap-apply.yml`), not with local Terraform. The local steps of section 2 stay valid for a first bootstrap and are the documented fallback (ADR-005); do not run Terraform locally as part of this cutover. **From the state upload (precondition 7) on, the remote object `gs://<project>-tfstate/bootstrap/default.tfstate` is the source of truth: the local state file (kept only as a backup) and any local backend config are stale and must never be migrated, re-uploaded or used with Terraform, because that could overwrite the newer remote state.** Prod is out of scope (design D1). Every command is for your own login (`gcloud auth login`, `gh auth login`). No agent creates or reads the key, the secrets or the billing account ID. The document uses `<PLACEHOLDERS>` only; never write a real key, billing account ID or secret into Git, an issue, a PR, a chat or a shell history you share.
 
 Shell variables for this section (extends section 0; run it in a shell with `ENV=dev`):
 
@@ -157,7 +157,7 @@ Complete each item and verify it before the next. The key (item 9) is created la
    ls -l "$STATE_FILE" && jq '{version, serial, resources: (.resources | length)}' "$STATE_FILE"
    jq -r '.resources[] | "\(.type).\(.name)"' "$STATE_FILE" | sort      # expect the bucket, pool, provider, both service accounts, budget, role, APIs
    ```
-   **If the file is lost or empty, STOP.** Do not create a key and do not dispatch. Recovery by `import` blocks is a separate reviewed decision (design 5 and ADR-012 open question 2). Keep the local file as a backup; do not delete or edit it. Upload it once as an object (not a Terraform command), refusing to overwrite an existing remote state, and verify:
+   **If the file is lost or empty, STOP.** Do not create a key and do not dispatch. Recovery by `import` blocks is a separate reviewed decision (design section 5, and "Still open" item 2 in section 10 of `docs/architecture/bootstrap-apply-design.md`). Keep the local file as a backup; do not delete or edit it. Upload it once as an object (not a Terraform command), refusing to overwrite an existing remote state, and verify:
    ```sh
    gcloud storage ls "gs://$STATE_BUCKET/bootstrap/"                          # expect nothing yet; stop and investigate if default.tfstate exists
    gcloud storage cp --no-clobber "$STATE_FILE" "gs://$STATE_BUCKET/bootstrap/default.tfstate"
@@ -201,13 +201,21 @@ Inputs: `stage` (`identity-add` or `identity-prune`) and `expected_commit` (the 
    gh secret list --env bootstrap-dev --repo "$GH_REPO"                       # names and dates only
    gcloud iam service-accounts keys list --iam-account="$RUNNER" --project="$P" --managed-by=user   # exactly one key
    ```
-3. **Dispatch** (use the stage name for this stage):
+3. **Dispatch.** Set `STAGE` to the stage you are running now (`identity-add` first, `identity-prune` only after `identity-add` is verified). Record the newest existing run before dispatching, then wait for a new run, so the second stage never picks up the first stage's finished run:
    ```sh
-   gh workflow run bootstrap-apply.yml --repo "$GH_REPO" --ref development -f stage=identity-add -f expected_commit="$RECORDED_SHA"
-   RUN_ID=$(gh run list --repo "$GH_REPO" --workflow bootstrap-apply.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+   export STAGE=identity-add            # later: export STAGE=identity-prune
+   PREV_ID=$(gh run list --repo "$GH_REPO" --workflow bootstrap-apply.yml --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // 0')
+   gh workflow run bootstrap-apply.yml --repo "$GH_REPO" --ref development -f stage="$STAGE" -f expected_commit="$RECORDED_SHA"
+   RUN_ID=0
+   until [ "$RUN_ID" -gt "$PREV_ID" ]; do
+     sleep 5
+     RUN_ID=$(gh run list --repo "$GH_REPO" --workflow bootstrap-apply.yml --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // 0')
+   done
+   gh run view "$RUN_ID" --repo "$GH_REPO" --json databaseId,headSha,createdAt,status --jq .
+   [ "$(gh run view "$RUN_ID" --repo "$GH_REPO" --json headSha --jq .headSha)" = "$RECORDED_SHA" ] && echo "run head equals the recorded SHA" || echo "STOP: wrong head SHA, do not approve"
    gh run watch "$RUN_ID" --repo "$GH_REPO"
    ```
-   Expected: `preflight` succeeds and prints `commit: HEAD equals expected_commit`; then the run waits at `plan` for approval 1.
+   Check that `createdAt` is just after your dispatch. Expected: `preflight` succeeds and prints `commit: HEAD equals expected_commit`; then the run waits at `plan` for approval 1.
 4. **Approval 1 (`plan`).** Before approving, compare the commit SHA shown on the "Review pending deployments" prompt, and the run's head SHA, with the recorded one, and compare the preflight audit values with GitHub:
    ```sh
    gh run view "$RUN_ID" --repo "$GH_REPO" --json headSha,headBranch,event --jq .   # headSha equals $RECORDED_SHA, branch development
@@ -227,7 +235,7 @@ Inputs: `stage` (`identity-add` or `identity-prune`) and `expected_commit` (the 
    gcloud iam service-accounts keys list --iam-account="$RUNNER" --project="$P" --managed-by=user  # none
    ```
    `BOOTSTRAP_BILLING_ACCOUNT_ID` is not a credential and may stay until decommission step 2; the runner's conditioned grants expire by themselves. A retried or second stage gets a new key, new conditions (step 1) and a new secret.
-9. **Verify** with the table in 2.1.5 and record the evidence on issue #126. Do not start `identity-prune` before `identity-add` is verified (allow IAM propagation time).
+9. **Verify** with the table in 2.1.5 and record the evidence on issue #126. Do not start `identity-prune` before `identity-add` is verified (allow IAM propagation time). **Before dispatching `identity-prune`:** after the repository rename the slug-based members and mappings can never match a token of `issacamara/archibot`, so re-running `identity-add` after a prune restores no working access; `identity-add` has no real rollback beyond a forward fix by a reviewed PR and a new dispatch. Prune only when the ID-based access is verified.
 
 #### 2.1.4 Failure handling and rollback (design 7)
 

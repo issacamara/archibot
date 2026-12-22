@@ -50,3 +50,14 @@ jobs:
         run: python -m pip install pytest
       - run: python -m pytest tests/test_check_bootstrap_vars.py
       - run: python scripts/check_bootstrap_vars.py
+  bootstrap-workflows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pytest and PyYAML
+        run: python -m pip install pytest "pyyaml>=6.0.4"
+      - run: python -m pytest tests/test_check_bootstrap_workflows.py
+      - run: python scripts/check_bootstrap_workflows.py

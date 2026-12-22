@@ -1,3 +1,4 @@
+# Needs Terraform 1.11 or newer: `override_during = plan` in mock_provider overrides is not supported earlier.
 mock_provider "google" {
   override_resource {
     override_during = plan

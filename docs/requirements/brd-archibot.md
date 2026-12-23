@@ -198,3 +198,16 @@ Unresolved items for the owner:
 Resolved by the owner on 2026-11-30: A1 to A8 and A11 to A19 (see log), except the open parts noted. Approval scope: requirements only; the trial is the acceptance gate.
 
 Known gap: if Archify output cannot be produced, the visual is a recorded gap and does not block approval.
+
+## Addendum: service name and free-only dropdowns (#176)
+
+Source: intake [INTAKE-url-free-models v1](../intake/url-and-free-models-intake.md) (issue #174). Skill: factory domain question bank not needed; intake answers cover scope.
+
+| ID | Requirement | Priority | Acceptance criteria |
+| --- | --- | --- | --- |
+| BR-023 | The application URL shown by Cloud Run contains `archibot`, not `archivist`. Owner-only access stays as it is. | Must | AC-BR023-1: the service URL starts with `https://archibot-`. AC-BR023-2: the owner can sign in and ask a question there; a request without sign-in is refused. AC-BR023-3: saved entries, the index and evaluation history are unchanged. AC-BR023-4: the old `archivist` service is removed after the new one is verified. |
+| BR-024 | Model dropdowns offer free models only. This narrows the model choice in BR-017 for dropdowns. | Must | AC-BR024-1: each dropdown lists no paid model, with paid models allowed or not. AC-BR024-2: a saved paid or retired choice stays visible as the current value. |
+
+Not in scope: renaming other `archivist-*` resources; filtering the Settings model card list.
+
+Assumptions to confirm: (1) a paid model can still be chosen with the buttons on the Settings model cards when paid models are allowed; (2) the old URL stops working, with no redirect.

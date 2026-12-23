@@ -178,3 +178,9 @@ Approval: Pending. The human UX/UI gate records the decision against the PR head
 5. Owner: dark mode wanted? Default assumed: no.
 6. Architecture: private-link access with no sign-in conflicts with the single-user rule (RK-A); no UX element is added for it. BR-014 (PDF edition and printing) is still unknown and affects the citation line format.
 7. `ui-ux-pro-max` has no pinned version here; the human decides whether recording its file hash is acceptable.
+
+## Addendum: free-only model dropdowns (#176)
+
+- **UX-028** (BR-024). The Settings default answer and judge selects, the Ask "Answer model" select and the evaluation Setup selects list free models only. Favorites group first and contain free models only. Ask keeps "Automatic (free models)".
+- The current value stays listed when it is paid or retired, with its price or "unavailable" text, so the select never changes a saved choice on its own.
+- This replaces "paid models shown disabled" in Screens D and E for dropdowns. The Settings model card list, its filters and the paid opt-in are unchanged. No new screen, so no new diagram.

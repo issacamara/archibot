@@ -413,7 +413,7 @@ def _ignored(block):
 
 def test_service_ignores_env_and_exposes_service_runtime():
     tf = Path("infra/app/main.tf").read_text()
-    service = _tf_block(tf, 'resource "google_cloud_run_v2_service" "app"')
+    service = _tf_block(tf, 'resource "google_cloud_run_v2_service" "web"')
     assert "template[0].containers[0].env" in _ignored(service)
     output = _tf_block(tf, 'output "service_runtime"')
     value = re.search(r"value\s*=\s*\{(.*)\}", output, re.S).group(1)

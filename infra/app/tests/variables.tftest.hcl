@@ -27,9 +27,9 @@ run "defaults_wire_the_service_env" {
 
   assert {
     condition = alltrue([
-      anytrue([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name == "ASK_MIN_SCORE" && e.value == "0.3"]),
-      anytrue([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name == "ASK_TOP_K" && e.value == "8"]),
-      anytrue([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name == "GOOGLE_CLOUD_PROJECT" && e.value == "dev-archivist"]),
+      anytrue([for e in google_cloud_run_v2_service.web.template[0].containers[0].env : e.name == "ASK_MIN_SCORE" && e.value == "0.3"]),
+      anytrue([for e in google_cloud_run_v2_service.web.template[0].containers[0].env : e.name == "ASK_TOP_K" && e.value == "8"]),
+      anytrue([for e in google_cloud_run_v2_service.web.template[0].containers[0].env : e.name == "GOOGLE_CLOUD_PROJECT" && e.value == "dev-archivist"]),
     ])
     error_message = "service env must carry ASK_MIN_SCORE=0.3, ASK_TOP_K=8 and GOOGLE_CLOUD_PROJECT."
   }
@@ -44,8 +44,8 @@ run "overrides_reach_the_service_env" {
 
   assert {
     condition = alltrue([
-      anytrue([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name == "ASK_MIN_SCORE" && e.value == "0.45"]),
-      anytrue([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name == "ASK_TOP_K" && e.value == "12"]),
+      anytrue([for e in google_cloud_run_v2_service.web.template[0].containers[0].env : e.name == "ASK_MIN_SCORE" && e.value == "0.45"]),
+      anytrue([for e in google_cloud_run_v2_service.web.template[0].containers[0].env : e.name == "ASK_TOP_K" && e.value == "12"]),
     ])
     error_message = "overrides must be written to the service env."
   }
@@ -160,5 +160,14 @@ run "service_runtime_with_secrets_openrouter" {
       output.service_runtime.env["MODEL_BACKEND"] == "openrouter",
     ])
     error_message = "the openrouter backend must map OPENROUTER_API_KEY to the openrouter secret id."
+  }
+}
+
+run "public_service_is_named_archibot" {
+  command = plan
+
+  assert {
+    condition     = google_cloud_run_v2_service.web.name == "archibot"
+    error_message = "The public Cloud Run service must be named archibot (BR-023)."
   }
 }

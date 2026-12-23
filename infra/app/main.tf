@@ -18,7 +18,7 @@ locals {
     "storage.googleapis.com",
   ]
 
-  service_name = "archivist"
+  service_name = "archibot"
   job_name     = "archivist-ingest"
   repo_id      = "archivist"
 
@@ -289,7 +289,44 @@ resource "google_secret_manager_secret_iam_member" "ingest_openrouter" {
   member    = "serviceAccount:${google_service_account.ingest.email}"
 }
 
-resource "google_cloud_run_v2_service" "app" {
+# ADR-014: the old `archivist` service and its access are dropped from state but not destroyed, so it keeps
+# serving until the owner deletes it after verifying `archibot` (runbook). Remove these blocks afterwards.
+removed {
+  from = google_cloud_run_v2_service.app
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = google_cloud_run_v2_service_iam_member.iap_invoker
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = google_iap_web_cloud_run_service_iam_member.owner
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = google_iap_web_cloud_run_service_iam_member.deployer
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = google_iap_settings.app
+  lifecycle {
+    destroy = false
+  }
+}
+
+resource "google_cloud_run_v2_service" "web" {
   project             = var.project_id
   name                = local.service_name
   location            = var.region
@@ -379,29 +416,29 @@ resource "google_cloud_run_v2_service" "app" {
 }
 
 # Only the IAP service agent may invoke the service (T1). No public principal.
-resource "google_cloud_run_v2_service_iam_member" "iap_invoker" {
+resource "google_cloud_run_v2_service_iam_member" "web_iap_invoker" {
   project  = var.project_id
   location = var.region
-  name     = google_cloud_run_v2_service.app.name
+  name     = google_cloud_run_v2_service.web.name
   role     = "roles/run.invoker"
   member   = "serviceAccount:${local.iap_agent}"
 
   depends_on = [google_project_service_identity.iap]
 }
 
-resource "google_iap_web_cloud_run_service_iam_member" "owner" {
+resource "google_iap_web_cloud_run_service_iam_member" "web_owner" {
   project                = var.project_id
   location               = var.region
-  cloud_run_service_name = google_cloud_run_v2_service.app.name
+  cloud_run_service_name = google_cloud_run_v2_service.web.name
   role                   = "roles/iap.httpsResourceAccessor"
   member                 = "user:${var.owner_email}"
 }
 
 # The deployer needs access for the candidate smoke test through IAP.
-resource "google_iap_web_cloud_run_service_iam_member" "deployer" {
+resource "google_iap_web_cloud_run_service_iam_member" "web_deployer" {
   project                = var.project_id
   location               = var.region
-  cloud_run_service_name = google_cloud_run_v2_service.app.name
+  cloud_run_service_name = google_cloud_run_v2_service.web.name
   role                   = "roles/iap.httpsResourceAccessor"
   member                 = "serviceAccount:${local.deployer_email}"
 }
@@ -415,10 +452,10 @@ data "google_secret_manager_secret_version" "iap_oauth_client_secret" {
   secret  = google_secret_manager_secret.iap_oauth_client_secret.secret_id
 }
 
-resource "google_iap_settings" "app" {
+resource "google_iap_settings" "web" {
   count = var.secrets_ready && var.iap_oauth_client_id != "" ? 1 : 0
 
-  name = "projects/${data.google_project.this.number}/iap_web/cloud_run-${var.region}/services/${google_cloud_run_v2_service.app.name}"
+  name = "projects/${data.google_project.this.number}/iap_web/cloud_run-${var.region}/services/${google_cloud_run_v2_service.web.name}"
 
   access_settings {
     oauth_settings {

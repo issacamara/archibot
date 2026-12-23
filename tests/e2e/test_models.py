@@ -122,9 +122,9 @@ def test_ask_model_control_lists_choices_and_reports_a_rejected_model(ui, live):
     # and the UI explains it and keeps the question.
     select = ui.get_by_label("Answer model")
     expect(select).to_have_value(DEFAULT_ANSWER_MODEL)
-    expect(
-        ui.get_by_role("option", name="acme/big-model", exact=False)
-    ).to_be_disabled()
+    expect(ui.get_by_role("option", name="acme/big-model", exact=False)).to_have_count(
+        0
+    )
     scan(ui, "ask model control")
     ui.get_by_role("textbox", name="Your question").fill("Question?")
     ui.get_by_role("button", name="Ask", exact=True).click()

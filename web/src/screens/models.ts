@@ -32,3 +32,7 @@ export const FALLBACK_WORDS: Record<string, string> = {
   timeout: "it timed out",
   malformed: "it returned an unusable reply",
 };
+
+/** BR-024: dropdowns offer usable free models only, plus the current value so it never changes by itself. */
+export const inDropdown = (m: ModelInfo, current: string) =>
+  m.id === current || (m.free && m.available);

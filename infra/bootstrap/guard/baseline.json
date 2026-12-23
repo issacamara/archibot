@@ -531,7 +531,7 @@
         "member": "serviceAccount:deployer@{project_id}.iam.gserviceaccount.com",
         "scope": {
           "attribute": "bucket",
-          "value": "{project_id}-tfstate"
+          "value": "b/{project_id}-tfstate"
         }
       }
     },
@@ -543,7 +543,7 @@
         "member": "serviceAccount:planner@{project_id}.iam.gserviceaccount.com",
         "scope": {
           "attribute": "bucket",
-          "value": "{project_id}-tfstate"
+          "value": "b/{project_id}-tfstate"
         }
       }
     }

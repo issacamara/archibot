@@ -89,6 +89,16 @@ MEMBER_DEPLOYER_LEGACY = (
 )
 MEMBER_PLANNER_LEGACY = f"{POOL_PRINCIPAL}attribute.repository/{LEGACY}"
 WIU = "roles/iam.workloadIdentityUser"
+# In main.tf but not yet applied to dev before the identity-add stage.
+PENDING_ROLES = [
+    f'google_project_iam_member.deployer["roles/{role}"]'
+    for role in (
+        "cloudtasks.queueAdmin",
+        "logging.configWriter",
+        "monitoring.alertPolicyEditor",
+        "monitoring.notificationChannelEditor",
+    )
+]
 CUSTOM_ROLE = f"projects/{PROJECT}/roles/archivistPlannerExtra"
 GOOGLE_PROJECT = "google_project_iam_member"
 GOOGLE_SA_IAM = "google_service_account_iam_member"
@@ -123,12 +133,27 @@ def rule(**kwargs):
     }
 
 
+def refreshed(**kwargs):
+    """A rule read back from live state: provider 6.50 reports unset numbers as 0."""
+    out = rule(**kwargs)
+    cond = out["condition"][0]
+    for key in (
+        "age",
+        "days_since_custom_time",
+        "days_since_noncurrent_time",
+        "num_newer_versions",
+    ):
+        cond[key] = cond[key] or 0
+    cond["send_age_if_zero"] = False
+    return out
+
+
 RULES_FULL = [
-    rule(days=30),
+    refreshed(days=30),
     rule(age=1, prefix=["bootstrap-plans/"], state="LIVE"),
     rule(days=1, prefix=["bootstrap-plans/"]),
 ]
-RULES_OLD = [rule(days=30)]
+RULES_OLD = [refreshed(days=30)]
 
 
 def bucket(rules):
@@ -209,7 +234,7 @@ def project_iam(role, member):
 
 def bucket_iam(role, member):
     return {
-        "bucket": f"{PROJECT}-tfstate",
+        "bucket": f"b/{PROJECT}-tfstate",
         "role": role,
         "member": member,
         "condition": [],
@@ -586,7 +611,7 @@ def identity_add_plan():
             after.pop("id")
             after.pop("etag")
             rcs.append(make_rc(res, ["create"], None, after, unknown))
-        elif address == f'{GOOGLE_PROJECT}.deployer["roles/cloudtasks.queueAdmin"]':
+        elif address in PENDING_ROLES:
             after = dict(attrs)
             after.pop("id")
             after.pop("etag")
@@ -598,12 +623,11 @@ def identity_add_plan():
             rcs.append(make_rc(res, ["no-op"], attrs, attrs, previous=previous))
         else:
             rcs.append(_noop(res))
-    # Terraform does not list the new members or the new role grant in the prior state.
+    # Terraform does not list the new members or the new role grants in the prior state.
     state = [
         r
         for r in live
-        if not r["address"].endswith("_wif_by_id")
-        and r["address"] != f'{GOOGLE_PROJECT}.deployer["roles/cloudtasks.queueAdmin"]'
+        if not r["address"].endswith("_wif_by_id") and r["address"] not in PENDING_ROLES
     ]
     rcs.append(data_read())
     return wrap(rcs, True, state)

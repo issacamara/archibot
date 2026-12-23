@@ -96,6 +96,14 @@ KNOWN_CONDITION_ATTRS = (
     | {"age", "days_since_noncurrent_time", "matches_prefix", "with_state"}
 )
 EMPTY: tuple[Any, ...] = (None, "", [])
+# Provider 6.x reads an unset numeric condition back as 0; it is a real 0 only
+# when the matching flag is true.
+ZERO_FLAGS = {
+    "age": "send_age_if_zero",
+    "days_since_custom_time": "send_days_since_custom_time_if_zero",
+    "days_since_noncurrent_time": "send_days_since_noncurrent_time_if_zero",
+    "num_newer_versions": "send_num_newer_versions_if_zero",
+}
 UNKNOWN = object()
 POOL_ADDRESS = "google_iam_workload_identity_pool.github"
 POOL_NAME = re.compile(
@@ -1020,6 +1028,15 @@ class Checker:
             return None
         if set(act) - {"type", "storage_class"} or set(cond) - KNOWN_CONDITION_ATTRS:
             return None
+        cond = {
+            k: None
+            if k in ZERO_FLAGS
+            and v == 0
+            and v is not False
+            and not cond.get(ZERO_FLAGS[k])
+            else v
+            for k, v in cond.items()
+        }
         if any(cond.get(attr) not in EMPTY for attr in FORBIDDEN_CONDITION_ATTRS):
             return None
         if any(

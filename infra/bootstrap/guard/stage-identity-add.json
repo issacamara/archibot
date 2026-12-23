@@ -120,6 +120,63 @@
       ]
     },
     {
+      "address": "google_project_iam_member.deployer[\"roles/logging.configWriter\"]",
+      "type": "google_project_iam_member",
+      "actions": [
+        [
+          "create"
+        ],
+        [
+          "no-op"
+        ]
+      ],
+      "changed_paths": [
+        "/project",
+        "/role",
+        "/member",
+        "/id",
+        "/etag"
+      ]
+    },
+    {
+      "address": "google_project_iam_member.deployer[\"roles/monitoring.alertPolicyEditor\"]",
+      "type": "google_project_iam_member",
+      "actions": [
+        [
+          "create"
+        ],
+        [
+          "no-op"
+        ]
+      ],
+      "changed_paths": [
+        "/project",
+        "/role",
+        "/member",
+        "/id",
+        "/etag"
+      ]
+    },
+    {
+      "address": "google_project_iam_member.deployer[\"roles/monitoring.notificationChannelEditor\"]",
+      "type": "google_project_iam_member",
+      "actions": [
+        [
+          "create"
+        ],
+        [
+          "no-op"
+        ]
+      ],
+      "changed_paths": [
+        "/project",
+        "/role",
+        "/member",
+        "/id",
+        "/etag"
+      ]
+    },
+    {
       "address": "google_project_iam_custom_role.planner_extra",
       "type": "google_project_iam_custom_role",
       "actions": [

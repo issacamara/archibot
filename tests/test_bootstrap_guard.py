@@ -472,6 +472,39 @@ def test_ac2_bucket_lifecycle_content_is_exactly_main_tf(mutate):
     denied(plan, "lifecycle")
 
 
+@pytest.mark.parametrize(
+    "attr, flag",
+    [
+        ("age", "send_age_if_zero"),
+        ("days_since_custom_time", "send_days_since_custom_time_if_zero"),
+        ("num_newer_versions", "send_num_newer_versions_if_zero"),
+    ],
+)
+def test_ac2_bucket_lifecycle_deliberate_zero_is_a_value(attr, flag):
+    plan = P.good("identity-add")
+    cond = rc(plan, BUCKET)["change"]["after"]["lifecycle_rule"][0]["condition"][0]
+    cond.update({attr: 0, flag: True})
+    denied(plan, "lifecycle")
+
+
+@pytest.mark.parametrize("address", P.PENDING_ROLES)
+def test_ac2_prune_cannot_create_a_deployer_role(address):
+    plan = P.good("identity-prune")
+    change = rc(plan, address)["change"]
+    change.update(actions=["create"], before=None)
+    denied(plan, "is not allowed", "identity-prune")
+
+
+@pytest.mark.parametrize(
+    "attr", ["age", "days_since_custom_time", "num_newer_versions"]
+)
+def test_ac2_bucket_lifecycle_false_is_not_zero(attr):
+    plan = P.good("identity-add")
+    cond = rc(plan, BUCKET)["change"]["after"]["lifecycle_rule"][0]["condition"][0]
+    cond[attr] = False
+    denied(plan, "lifecycle")
+
+
 def test_ac2_bucket_lifecycle_unknown_condition_cannot_hide_a_value():
     plan = P.good("identity-add")
     change = rc(plan, BUCKET)["change"]
@@ -977,7 +1010,11 @@ def test_stage_specifications_state_exactly_the_documented_changes():
         ]
     }
     creates = {a for a, e in add.items() if [["create"], ["no-op"]] == e["actions"]}
-    assert creates == {DEPLOYER_BY_ID, QUEUE, f"{P.GOOGLE_SA_IAM}.planner_wif_by_id"}
+    assert creates == {
+        DEPLOYER_BY_ID,
+        *P.PENDING_ROLES,
+        f"{P.GOOGLE_SA_IAM}.planner_wif_by_id",
+    }
     assert not any(["delete"] in e["actions"] for e in add.values())
     prune = {
         e["address"]

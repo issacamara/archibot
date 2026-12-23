@@ -11,7 +11,7 @@ import {
   type Settings,
 } from "../../api/client";
 import { navigate } from "../../layout/router";
-import { modelLabel, priceText } from "../models";
+import { modelLabel, priceText, inDropdown } from "../models";
 import { NavLink, Notice, ProblemNotice } from "./parts";
 import { countText, problemFrom, type Problem } from "./evalText";
 
@@ -171,8 +171,9 @@ function Setup({ data }: { data: Data }) {
     dom: string,
   ) => {
     const eligible = catalog.models.filter((m) => m.roles.includes(role));
-    const favs = eligible.filter((m) => settings.favorites.includes(m.id));
-    const rest = eligible.filter((m) => !settings.favorites.includes(m.id));
+    const listed = eligible.filter((m) => inDropdown(m, id));
+    const favs = listed.filter((m) => settings.favorites.includes(m.id));
+    const rest = listed.filter((m) => !settings.favorites.includes(m.id));
     const has = eligible.some((m) => m.id === id);
     const opt = (m: ModelInfo) => (
       <option key={m.id} value={m.id} disabled={!choosable(m, role) && m.id !== id}>

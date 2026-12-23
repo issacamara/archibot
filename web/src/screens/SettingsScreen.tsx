@@ -10,7 +10,7 @@ import {
   type Settings,
 } from "../api/client";
 import { IconCheck, IconInfo, IconWarn } from "../layout/icons";
-import { contextText, matches, modelLabel, priceText } from "./models";
+import { contextText, inDropdown, matches, modelLabel, priceText } from "./models";
 
 type Filter = "all" | "free" | "paid";
 type Status =
@@ -496,8 +496,9 @@ function ModelOptions({
 }) {
   const eligible = models.filter((m) => m.roles.includes(role));
   const known = eligible.some((m) => m.id === current);
-  const favs = eligible.filter((m) => favorites.includes(m.id));
-  const rest = eligible.filter((m) => !favorites.includes(m.id));
+  const listed = eligible.filter((m) => inDropdown(m, current));
+  const favs = listed.filter((m) => favorites.includes(m.id));
+  const rest = listed.filter((m) => !favorites.includes(m.id));
   const opt = (m: ModelInfo) => (
     <option key={m.id} value={m.id} disabled={!choosable(m, role) && m.id !== current}>
       {modelLabel(m)} - {priceText(m)}

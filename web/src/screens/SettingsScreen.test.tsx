@@ -81,6 +81,25 @@ describe("AC-1 models, favorites, pricing, filters, search", () => {
   });
 });
 
+describe("BR-024 dropdowns list free models only", () => {
+  test("no paid or retired option, even with paid models allowed", async () => {
+    const user = await open();
+    await user.click(screen.getByRole("checkbox", { name: "Allow paid models" }));
+    for (const label of ["Default answer model", "Default judge model"]) {
+      const select = within(screen.getByLabelText(label));
+      expect(select.queryByRole("option", { name: /delta-pro|retired/ })).toBeNull();
+      expect(select.getByRole("option", { name: /alpha/ })).toBeEnabled();
+    }
+  });
+
+  test("a paid model chosen from its card stays the dropdown value", async () => {
+    const user = await open();
+    await user.click(screen.getByRole("checkbox", { name: "Allow paid models" }));
+    await user.click(screen.getByRole("button", { name: /Use as answer model, delta-pro/ }));
+    expect(screen.getByLabelText("Default answer model")).toHaveValue(PAID.id);
+  });
+});
+
 describe("AC-1 paid opt-in is explicit", () => {
   test("paid models cannot be chosen until the opt-in is on", async () => {
     const user = await open();

@@ -10,7 +10,7 @@ import {
 } from "../api/client";
 import { IconSearch } from "../layout/icons";
 import { AnswerPanel, EXAMPLES, failureFrom, type Phase } from "./AnswerPanel";
-import { modelLabel, priceText } from "./models";
+import { modelLabel, priceText, inDropdown } from "./models";
 
 type Mode = AskRequest["mode"];
 type Form = NonNullable<AskRequest["form"]>;
@@ -139,7 +139,7 @@ export function AskScreen() {
               onChange={(e) => setPicked(e.target.value)}
             >
               <option value="">Automatic (free models)</option>
-              <ModelGroups choices={choices} />
+              <ModelGroups choices={choices} current={model} />
             </select>
             {savedMissing && (
               <p id="am-note" className="hint">
@@ -197,9 +197,11 @@ export function AskScreen() {
   );
 }
 
-function ModelGroups({ choices }: { choices: Choices }) {
+function ModelGroups({ choices, current }: { choices: Choices; current: string }) {
   const { settings, models } = choices;
-  const answer = models.filter((m) => m.available && m.roles.includes("answer"));
+  const answer = models.filter(
+    (m) => m.available && m.roles.includes("answer") && inDropdown(m, current),
+  );
   const favs = answer.filter((m) => settings.favorites.includes(m.id));
   const rest = answer.filter((m) => !settings.favorites.includes(m.id));
   const opt = (m: ModelInfo) => {

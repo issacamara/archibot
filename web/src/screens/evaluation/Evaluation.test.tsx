@@ -100,17 +100,16 @@ describe("AC-1 setup: question selection, model choices, start", () => {
     expect(posts[0].headers["Idempotency-Key"]).toBe(posts[1].headers["Idempotency-Key"]);
   });
 
-  test("the judge must differ from the answer model and paid models need the opt-in", async () => {
+  test("the judge must differ from the answer model and dropdowns list no paid model", async () => {
     const user = await open();
     await user.selectOptions(screen.getByLabelText("Judge model"), "acme/alpha:free");
     await user.click(screen.getByRole("button", { name: "Run 2 questions" }));
     expect(screen.getByRole("alert")).toHaveTextContent("different model");
     expect(calls.some((c) => c.method === "POST")).toBe(false);
-    const paid = within(screen.getByLabelText("Answer model")).getByRole("option", {
-      name: /delta-pro/,
-    });
-    expect(paid).toBeDisabled();
-    expect(paid).toHaveTextContent("Needs paid opt-in in Settings");
+    for (const label of ["Answer model", "Judge model"]) {
+      const select = within(screen.getByLabelText(label));
+      expect(select.queryByRole("option", { name: /delta-pro|retired/ })).toBeNull();
+    }
   });
 
   test.each([

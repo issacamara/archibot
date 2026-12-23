@@ -14,7 +14,7 @@ Pick the environment once per shell session. `dev` uses project `dev-archibot`, 
 export ENV=dev                       # or prod
 export P=dev-archibot               # or prod-archibot
 export REGION=europe-west1
-export SERVICE=archivist            # Cloud Run service (infra/app local.service_name)
+export SERVICE=archibot             # Cloud Run service (infra/app local.service_name)
 export JOB=archivist-ingest          # Cloud Run job (infra/app local.job_name)
 export REPO_ROOT="$(git rev-parse --show-toplevel)"   # run this line inside your clone of the repository
 export GH_REPO=issacamara/archibot  # lets `gh` work from any directory (section 3 runs outside the clone)
@@ -267,7 +267,7 @@ Then roll a revision (8.4) so the service reloads the pointer. The pointer file 
 
 ### 8.4 Roll a revision (reload the index or a rotated secret)
 
-The SAD names `gcloud run services update archivist --update-env-vars INDEX_REFRESH=<utc>`. That adds an environment variable that `infra/app` does not manage, so the next drift check (`plan -detailed-exitcode`) would report a change. `infra/app` ignores changes to template labels, so use a label instead (label values: lowercase letters, digits, hyphens, underscores):
+The SAD names `gcloud run services update archibot --update-env-vars INDEX_REFRESH=<utc>`. That adds an environment variable that `infra/app` does not manage, so the next drift check (`plan -detailed-exitcode`) would report a change. `infra/app` ignores changes to template labels, so use a label instead (label values: lowercase letters, digits, hyphens, underscores):
 
 ```sh
 gcloud run services update "$SERVICE" --region "$REGION" --project "$P" --update-labels="index-refresh=<utc-digits>"
@@ -494,3 +494,11 @@ Commit `bfb6ce9` (tip of `epic/5`) unless stated; sections 9, 11 and 13 item 10 
 | Gemini quota reset 08:00 UTC and 300 s cap | `archibot/models.py` (`RETRY_AFTER_CAP_S`, reset at 08:00 UTC); on `epic/5` |
 | Vertex gap | `archibot/models.py` `from_env`; follow-up issue #40 |
 | Not verifiable offline | The `(live run #24)` items and section 13 |
+
+## Cutover from the `archivist` service (ADR-014)
+
+The deploy that creates `archibot` leaves the old `archivist` service running. Sign in at the new URL, ask a question and check the saved entries. Then delete the old service, once per environment that had it:
+
+```sh
+gcloud run services delete archivist --region "$REGION" --project "$P"
+```

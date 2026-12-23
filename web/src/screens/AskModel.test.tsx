@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
 import { App } from "../App";
@@ -70,13 +70,15 @@ describe("Ask model control", () => {
     expect(sent()).not.toHaveProperty("answer_model");
   });
 
-  test("paid models are disabled without opt-in and enabled with it", async () => {
+  test.each([false, true])("lists free models only (paid opt-in %s)", async (optIn) => {
+    settings = { ...SETTINGS, paid_opt_in: optIn };
     await ready();
-    expect(screen.getByRole("option", { name: /delta-pro.*needs paid opt-in/ })).toBeDisabled();
-    expect(screen.queryByRole("option", { name: /retired/ })).toBeNull();
+    const select = screen.getByLabelText("Answer model");
+    expect(within(select).queryByRole("option", { name: /delta-pro|retired/ })).toBeNull();
+    expect(within(select).getByRole("option", { name: /alpha/ })).toBeEnabled();
   });
 
-  test("paid models are selectable after opt-in", async () => {
+  test("a saved paid model stays listed and is sent after opt-in", async () => {
     settings = { ...SETTINGS, paid_opt_in: true, answer_model: PAID.id };
     const user = await ready();
     expect(screen.getByLabelText("Answer model")).toHaveValue(PAID.id);

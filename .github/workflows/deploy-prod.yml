@@ -50,7 +50,7 @@ jobs:
       TF_ENV: prod
       # Single source for the region: also passed to Terraform below, so a `region` in EXTRA_VARS cannot diverge.
       REGION: europe-west1
-      SERVICE: archivist
+      SERVICE: archibot
       JOB: archivist-ingest
       # Repository variables (not secrets); names follow terraform-plan.yml (<ENV>_GCP_*, <ENV>_OWNER_EMAIL).
       GCP_WIF_PROVIDER: ${{ vars.PROD_GCP_WIF_PROVIDER }}
@@ -363,7 +363,7 @@ jobs:
       id-token: write
     env:
       REGION: europe-west1
-      SERVICE: archivist
+      SERVICE: archibot
       WORKER_SERVICE: archivist-worker
       GCP_WIF_PROVIDER: ${{ vars.PROD_GCP_WIF_PROVIDER }}
       GCP_DEPLOYER_SA: ${{ vars.PROD_GCP_DEPLOYER_SA }}

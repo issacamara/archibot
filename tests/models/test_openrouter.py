@@ -33,7 +33,7 @@ class FakePost:
         r = self.results.pop(0)
         if isinstance(r, Exception):
             raise r
-        return r
+        return r if len(r) == 3 else (*r, None)  # most replies carry no Retry-After
 
 
 def chat(text):
@@ -107,6 +107,32 @@ def test_embed_malformed_shapes(reply):
     with pytest.raises(ModelFailure) as e:
         t.embed("e", ["a"], 30)
     assert e.value.kind == "malformed"
+
+
+@pytest.mark.parametrize(
+    ("header", "seconds"),
+    [("42", 42), (" 7 ", 7), (None, None), ("", None), ("-5", None), ("soon", None)],
+)
+def test_rate_limit_carries_retry_after_seconds(header, seconds):
+    t, _ = transport((429, err("rate limited"), header))
+    with pytest.raises(ModelFailure) as e:
+        t.generate("m", "q", Out, 20)
+    assert (e.value.kind, e.value.retry_after) == ("rate", seconds)
+
+
+@pytest.mark.parametrize(
+    ("error", "source"),
+    [
+        ({"message": PROMPT, "metadata": {"provider_name": "P"}}, "provider"),
+        ({"message": PROMPT, "metadata": None}, "openrouter"),
+    ],
+)
+def test_rate_limit_logs_its_source_but_never_the_message(caplog, error, source):
+    t, _ = transport((429, {"error": error}, "9"))
+    with caplog.at_level(logging.WARNING), pytest.raises(ModelFailure):
+        t.generate("m", PROMPT, Out, 20)
+    assert f"rate_limited model=m source={source} retry_after=9" in caplog.text
+    assert "SENTINEL" not in caplog.text
 
 
 def err(msg=""):

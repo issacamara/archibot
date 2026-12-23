@@ -8,8 +8,9 @@ Both reserve a shared evaluation counter slot for every external attempt (the en
 guarded counters), and a recorded failure (`missing_index`, `no_eligible_model`,
 `retrieval_failed`, `generation_failed`, `generation_rejected`, `no_independent_judge`,
 `judge_failed`, `missing_passage`) parks the item as pending for an explicit retry while
-later items continue. QuotaExhausted, ProviderQuota and Interrupted propagate to the
-engine, which saves progress and resumes the same stage; nothing is recorded for them.
+later items continue. QuotaExhausted, ProviderQuota, Interrupted and, while the run has
+rate waits left, RateLimited propagate to the engine, which saves progress and resumes
+the same stage; nothing is recorded for them.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ log = logging.getLogger(__name__)
 
 ANSWER_TIMEOUT_S = 60.0
 ANSWER_DEADLINE_S = 300.0  # all attempts of one answer; below the lease lifetime
+RATE_WAITS_MAX = 4  # consecutive waits on a short rate limit before items are parked
 REFUSALS = ("out_of_scope", "no_passage")
 
 
@@ -71,6 +73,10 @@ class _EvalClient:
         )
         self._outcome["routed"] = r
         return Generated(r.actual_model, r.data)  # type: ignore[arg-type]
+
+
+def _may_wait(run: dict, stage: str) -> bool:
+    return run.get("rate_waits", {}).get(stage, 0) < RATE_WAITS_MAX
 
 
 def _response_text(result: dict) -> str:
@@ -134,6 +140,7 @@ class Stages:
                 counters=counters,
                 snapshot=self._snapshot(),
                 load_retriever=self._load,
+                wait_on_rate=_may_wait(run, stage),
             )
             if out["status"] == "skipped":
                 if out["reason"] == "complete":
@@ -205,6 +212,8 @@ class Stages:
                 trace=trace,
             )
         except routed.AllModelsFailed as e:
+            if isinstance(e, routed.RateLimited) and _may_wait(run, "answer"):
+                raise
             return self._fail(
                 svc,
                 owner,

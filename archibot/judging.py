@@ -40,7 +40,7 @@ from archibot.index import IndexLoadError, Retriever, Store, load_index
 from archibot.models import Transport
 from archibot.preferences import Preferences, canonical
 from archibot.quota import UsageCounters
-from archibot.routed import AllModelsFailed, generate
+from archibot.routed import AllModelsFailed, RateLimited, generate
 from archibot.runs import Attempt, RunService, StateConflict
 from archibot.scoring import (
     WEIGHTS,
@@ -264,13 +264,15 @@ def judge_item(
     timeout: float = JUDGE_TIMEOUT_S,
     deadline_s: float = JUDGE_DEADLINE_S,
     clock: Callable[[], float] = time.monotonic,
+    wait_on_rate: bool = False,
 ) -> dict:
     """Judge one item whose answer is saved; returns {"status", "reason", "item"}.
 
     status is "judged" (stage complete), "pending" (judge stage kept, with the failure
     recorded as an attempt) or "skipped" (the run is paused or cancelled, or the item
     is already complete). Raises StateConflict before the answer is saved, StaleWrite
-    for a concurrent writer, and QuotaExhausted or ProviderQuota to be resumed later."""
+    for a concurrent writer, and QuotaExhausted or ProviderQuota to be resumed later;
+    with `wait_on_rate`, also RateLimited instead of recording the failure."""
     run = svc.get(owner, run_id)
     item = svc.get_item(owner, run_id, question_id)
     if item["stage"] == "complete":
@@ -347,6 +349,8 @@ def judge_item(
             remaining=remaining,
         )
     except AllModelsFailed as e:
+        if wait_on_rate and isinstance(e, RateLimited):
+            raise
         return pending("judge_failed", [f"{m}:{k}" for m, k in e.failures.items()])
 
     if canonical(routed.actual_model) == canonical(answer_model):  # defence in depth

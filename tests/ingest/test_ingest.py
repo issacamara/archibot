@@ -387,7 +387,7 @@ def test_embed_rejected_logs_status_and_model_only(caplog, code):
     from archibot.models import ModelClient, OpenRouterTransport
 
     secret, key = "SENTINEL-TEXT", "SENTINEL-KEY"
-    post = lambda *a: (code, {"error": {"message": f"{secret} {key}"}})  # noqa: E731
+    post = lambda *a: (code, {"error": {"message": f"{secret} {key}"}}, None)  # noqa: E731
     client = ModelClient(OpenRouterTransport(key, post), "p", "f", "baai/bge-m3")
     with caplog.at_level(logging.INFO, logger="archibot.ingest"):
         with pytest.raises(Exception) as e:

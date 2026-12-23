@@ -40,6 +40,15 @@ class AllModelsFailed(Exception):
         self.failures = failures  # model id -> failure kind
 
 
+class RateLimited(AllModelsFailed):
+    """Every candidate failed and at least one only for a short rate limit, so the same
+    call can succeed later. `retry_after` is the shortest stated wait in seconds."""
+
+    def __init__(self, failures: dict[str, str], retry_after: int | None):
+        super().__init__(failures)
+        self.retry_after = retry_after
+
+
 @dataclass(frozen=True)
 class Routed:
     data: BaseModel
@@ -62,10 +71,11 @@ def generate(
     remaining: Callable[[], float] | None = None,
 ) -> Routed:
     """`prepaid` attempts are already counted (the Ask route reserves the first).
-    Raises QuotaExhausted (shared allowance), ProviderQuota or AllModelsFailed."""
+    Raises QuotaExhausted (shared allowance), ProviderQuota or AllModelsFailed
+    (RateLimited when waiting can help)."""
     failures: dict[str, str] = dict(plan.skipped)
     reason = plan.candidates[0].skip_reason  # why the explicit choice was skipped
-    attempts = 0
+    attempts, limited, waits = 0, False, []
     for cand in plan.candidates:
         if remaining and remaining() < timeout:
             break
@@ -82,6 +92,10 @@ def generate(
                 raise ProviderQuota() from None
             failures[cand.model_id] = f.kind
             reason = reason or f.kind
+            if f.kind == "rate":
+                limited = True
+                if f.retry_after is not None:
+                    waits.append(f.retry_after)
             continue
         return Routed(
             data,
@@ -89,6 +103,8 @@ def generate(
             cand.model_id,
             None if cand.model_id == requested else reason,
         )
+    if limited:
+        raise RateLimited(failures, min(waits, default=None))
     raise AllModelsFailed(failures)
 
 

@@ -63,7 +63,7 @@ TRANSITIONS: dict[str, frozenset[str]] = {
 # Worker bookkeeping that is never part of the public Run.
 INTERNAL = frozenset(
     {"owner", "tombstoned", "intent", "dispatched", "dispatch_revision", "lease"}
-    | {"quota_waits", "dispatched_at", "dispatch_failed"}
+    | {"quota_waits", "rate_waits", "dispatched_at", "dispatch_failed"}
 )
 
 
@@ -295,6 +295,7 @@ class RunService:
                 "dispatched_at": None,
                 "lease": None,
                 "quota_waits": 0,
+                "rate_waits": {},  # stage -> consecutive waits
             },
         )
         for q in selected:

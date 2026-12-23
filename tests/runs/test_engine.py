@@ -42,7 +42,8 @@ def test_run_completes_one_stage_at_a_time_with_deterministic_tasks():
 def test_public_run_hides_worker_bookkeeping():
     env = started()
     assert (
-        not {"intent", "lease", "dispatched", "dispatch_revision"} & env.view().keys()
+        not {"intent", "lease", "dispatched", "dispatch_revision", "rate_waits"}
+        & env.view().keys()
     )
     assert env.raw()["intent"]["revision"] == 1
 
@@ -270,6 +271,92 @@ def test_provider_backoff_is_capped():
         waits.append(datetime.fromisoformat(env.view()["resume_at"]) - env.t)
         env.t = datetime.fromisoformat(env.view()["resume_at"]) + timedelta(seconds=1)
     assert max(waits) == timedelta(hours=6) and waits[0] == timedelta(minutes=15)
+
+
+# short rate limits: wait and repeat the stage, a bounded number of times ----
+
+RATE = ModelFailure("rate")
+
+
+def wake(env):
+    """Advance to the scheduled wake; returns how long the run waited."""
+    at = env.queue.tasks[env.queue.stage_names()[-1]]["at"]
+    waited, env.t = at - env.t, at
+    return waited
+
+
+@pytest.mark.parametrize("stage", ["answer", "judge"])
+def test_rate_limited_stage_waits_and_is_repeated_not_parked(stage):
+    env = started(ids=("Q01", "Q02"))
+    ok = ANSWER_OK if stage == "answer" else None
+    setattr(env.transport, stage, [RATE, RATE, ok])  # both models, then recovery
+    env.drain()
+    assert env.view()["state"] == "waiting_for_quota_reset"
+    assert wake(env) == timedelta(minutes=1)
+    env.drain()
+    assert env.view()["state"] == "completed"
+    assert env.kinds("Q01") == [("answer", None), ("judge", None)]
+    assert env.transport.count("answer" if stage == "judge" else "judge") == 2
+    assert env.raw()["rate_waits"] == {}
+
+
+def test_a_lasting_rate_limit_parks_after_bounded_waits_and_retry_waits_again():
+    env = started(ids=("Q01", "Q02"))
+    env.transport.judge = [RATE]
+    env.drain()
+    waits = []
+    while env.view()["state"] == "waiting_for_quota_reset":
+        waits.append(wake(env))
+        env.drain()
+    assert waits == [timedelta(minutes=m) for m in (1, 2, 4, 8)]
+    assert env.view()["state"] == "completed_with_errors"
+    # the wait budget is per outage: Q02 is tried once, not hammered
+    for q in ("Q01", "Q02"):
+        assert env.kinds(q) == [("answer", None), ("judge", "judge_failed")]
+    assert env.transport.count("judge") == (5 + 1) * 2
+    env.engine.retry(env.rid)
+    env.drain()
+    assert env.view()["state"] == "waiting_for_quota_reset"
+    assert wake(env) == timedelta(minutes=1)
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "wait"),
+    [
+        (300, timedelta(minutes=5)),
+        (5, timedelta(minutes=1)),
+        (10**9, timedelta(hours=6)),
+    ],
+)
+def test_retry_after_lengthens_the_wait_within_the_cap(retry_after, wait):
+    env = started(ids=("Q01",))
+    env.transport.judge = [RATE, ModelFailure("rate", retry_after)]
+    env.drain()
+    assert wake(env) == wait
+
+
+def test_a_wake_is_never_scheduled_before_its_not_before():
+    # Cloud Tasks gets whole seconds: an early delivery would cost a 660 s queue retry
+    env = started(ids=("Q01",))
+    env.t += timedelta(microseconds=900_000)
+    env.transport.judge = [RATE]
+    env.drain()
+    at = env.queue.tasks[env.queue.stage_names()[-1]]["at"]
+    assert at.microsecond == 0 and at - env.t >= timedelta(minutes=1)
+
+
+def test_a_run_saved_before_rate_waits_existed_still_waits():
+    env = started(ids=("Q01",))
+
+    def drop(tx):
+        run = tx.get(runs.RUNS, env.rid)
+        run.pop("rate_waits")
+        tx.set(runs.RUNS, env.rid, run)
+
+    env.docs.transact(drop)
+    env.transport.answer = [RATE]
+    env.drain()
+    assert wake(env) == timedelta(minutes=1)
 
 
 # AC-1: pause, resume, cancel ------------------------------

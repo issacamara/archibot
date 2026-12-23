@@ -30,7 +30,7 @@ from typing import Literal, Protocol
 
 from archibot.docstore import CommitExhausted, Tx
 from archibot.quota import QuotaExhausted, Scope, UsageCounters
-from archibot.routed import ProviderQuota
+from archibot.routed import ProviderQuota, RateLimited
 from archibot.runs import (
     ITEMS,
     RUNS,
@@ -63,6 +63,7 @@ RECONCILE_EVERY_S = 300
 QUOTA_SLACK_S = 5  # wake just after the UTC reset so the new day's counter is read
 PROVIDER_BACKOFF_BASE_S = 900  # unknown provider reset: bounded exponential backoff
 PROVIDER_BACKOFF_CAP_S = 6 * 3600
+RATE_BACKOFF_BASE_S = 60  # short rate limit: 1, 2, 4, 8 min, or a longer Retry-After
 WAKEABLE = ("queued", "running", "waiting_for_quota_reset")
 UNPROCESSED = "unprocessed"
 
@@ -101,9 +102,9 @@ class StageRunner(Protocol):
         counters: UsageCounters,
     ) -> dict | None:
         """Process one stage. It saves exactly one attempt through `svc.record_attempt`
-        (judge or answer, success or recorded failure). QuotaExhausted, ProviderQuota
-        and
-        Interrupted propagate: nothing is recorded because no attempt completed."""
+        (judge or answer, success or recorded failure). QuotaExhausted, ProviderQuota,
+        RateLimited and Interrupted propagate: nothing is recorded because no attempt
+        completed."""
         ...
 
 
@@ -308,6 +309,8 @@ class Engine:
             run["lease"] = None
             if not failed:
                 run["quota_waits"] = 0
+                # per stage: a good answer says nothing about a throttled judge
+                run.get("rate_waits", {}).pop(item["attempts"][-1]["stage"], None)
             self._touch(run)
             self._advance(tx, run, {item["question_id"]: item})
             tx.set(RUNS, run["id"], run)
@@ -468,8 +471,18 @@ class Engine:
                 item[UNPROCESSED] = True
                 tx.set(ITEMS, _item_id(run["id"], qid), item)
 
-    def _wait(self, run_id: str, token: str, resume_at: datetime) -> None:
+    def _wait(
+        self,
+        run_id: str,
+        token: str,
+        resume_at: datetime,
+        rate: bool = False,
+    ) -> None:
         """Save progress and wake the same stage at `resume_at` under a new revision."""
+        if resume_at.microsecond:
+            # Cloud Tasks gets whole seconds: rounding down would deliver before
+            # `not_before`, and that 503 costs the queue's 660 s retry spacing
+            resume_at = resume_at.replace(microsecond=0) + timedelta(seconds=1)
 
         def tx_fn(tx: Tx):
             run = self._run(tx, run_id)
@@ -481,7 +494,11 @@ class Engine:
                 self._move(
                     tx, run, "waiting_for_quota_reset", resume_at=_iso(resume_at)
                 )
-                run["quota_waits"] += 1
+                if rate:
+                    waits = run.setdefault("rate_waits", {})
+                    waits[lease["stage"]] = waits.get(lease["stage"], 0) + 1
+                else:
+                    run["quota_waits"] += 1
                 _bump(run, lease["question_id"], lease["stage"], _iso(resume_at))
             elif run["state"] == "cancelled":
                 self._mark_unprocessed(tx, run)
@@ -516,6 +533,16 @@ class Engine:
                 PROVIDER_BACKOFF_CAP_S,
             )
             self._wait(run_id, token, self._now() + timedelta(seconds=wait))
+        except RateLimited as e:
+            wait = min(
+                max(
+                    RATE_BACKOFF_BASE_S * 2 ** run.get("rate_waits", {}).get(stage, 0),
+                    e.retry_after or 0,
+                ),
+                PROVIDER_BACKOFF_CAP_S,
+            )
+            resume_at = self._now() + timedelta(seconds=wait)
+            self._wait(run_id, token, resume_at, rate=True)
         except Interrupted:
             self._release(run_id, token)
         except (StaleWrite, NotFound):
@@ -714,6 +741,7 @@ class Engine:
             for qid, item in parked:
                 tx.set(ITEMS, _item_id(run["id"], qid), item)
             changed = dict(parked)
+            run["rate_waits"] = {}  # an explicit retry may wait again
             if run["state"] == "completed_with_errors":
                 self._move(tx, run, "queued")
                 self._advance(tx, run, changed)

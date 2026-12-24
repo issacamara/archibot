@@ -140,6 +140,24 @@ def err(msg=""):
 
 
 @pytest.mark.parametrize(
+    ("reply", "status"),
+    [
+        ((503, None), 503),
+        ((504, None), 504),
+        ((200, {"error": {"code": 502, "message": "SENTINEL"}}), 502),
+        ((200, {"error": {"message": "odd"}}), 200),
+        (TimeoutError(), None),
+        (urllib.error.URLError("down"), None),
+    ],
+)
+def test_failures_carry_the_http_status(reply, status):
+    t, _ = transport(reply)
+    with pytest.raises(ModelFailure) as e:
+        t.generate("m", "q", Out, 20)
+    assert e.value.status == status
+
+
+@pytest.mark.parametrize(
     ("reply", "kind"),
     [
         ((429, err("rate limited")), "rate"),

@@ -10,6 +10,7 @@ reason the requested one was not used are returned so callers can report both.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -82,6 +83,7 @@ def generate(
         if attempts >= prepaid:
             counters.reserve(scope)
         attempts += 1
+        started = time.monotonic()
         try:
             data = _parse(
                 transport.generate(cand.model_id, prompt, schema, timeout), schema
@@ -96,6 +98,14 @@ def generate(
                 limited = True
                 if f.retry_after is not None:
                     waits.append(f.retry_after)
+            else:  # the transport already logs a rate limit
+                log.warning(
+                    "model_failed model=%s kind=%s status=%s seconds=%.1f",
+                    cand.model_id,
+                    f.kind,
+                    f.status,
+                    time.monotonic() - started,
+                )
             continue
         return Routed(
             data,

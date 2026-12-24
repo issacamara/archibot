@@ -47,10 +47,16 @@ FailureKind = Literal["rate", "quota", "server", "timeout", "malformed"]
 class ModelFailure(Exception):
     """Fallback/backoff trigger: 429, quota, 5xx, timeout or malformed output."""
 
-    def __init__(self, kind: FailureKind, retry_after: int | None = None):
+    def __init__(
+        self,
+        kind: FailureKind,
+        retry_after: int | None = None,
+        status: int | None = None,
+    ):
         super().__init__(kind)
         self.kind = kind
         self.retry_after = retry_after  # seconds, when a rate limit states it
+        self.status = status  # HTTP status, when the host answered with an error
 
 
 class Rejected(Exception):
@@ -375,7 +381,7 @@ class OpenRouterTransport:
             code = data["error"].get("code")
             status = code if isinstance(code, int) and status == 200 else status
             if status == 200:
-                raise ModelFailure("server")
+                raise ModelFailure("server", status=status)
         if status == 200 and isinstance(data, dict):
             return data
         if status == 429:
@@ -394,9 +400,9 @@ class OpenRouterTransport:
             )
             raise ModelFailure("rate", retry_after)
         if status in (408, 504):
-            raise ModelFailure("timeout")
+            raise ModelFailure("timeout", status=status)
         if status >= 500:
-            raise ModelFailure("server")
+            raise ModelFailure("server", status=status)
         if status in (404, 410):
             # Free models are withdrawn without notice; log the model id only.
             log.error("model_withdrawn status=%s model=%s", status, model)

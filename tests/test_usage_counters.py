@@ -219,6 +219,29 @@ def test_malformed_output_counts_and_falls_back():
     assert go().actual_model == FALLBACK and c.used()["evaluation"] == 2
 
 
+@pytest.mark.parametrize(
+    ("reply", "line"),
+    [
+        (ModelFailure("server", status=502), "kind=server status=502 seconds="),
+        (ModelFailure("timeout", status=504), "kind=timeout status=504 seconds="),
+        (ModelFailure("timeout"), "kind=timeout status=None seconds="),
+        ("SENTINEL not json", "kind=malformed status=None seconds="),
+    ],
+)
+def test_a_failed_attempt_is_logged_even_when_the_fallback_works(reply, line, caplog):
+    _, _, go = run({DEFAULT_ANSWER_MODEL: [reply], FALLBACK: [OK]})
+    assert go().actual_model == FALLBACK
+    assert f"model_failed model={DEFAULT_ANSWER_MODEL} {line}" in caplog.text
+    assert caplog.text.count("model_failed") == 1
+    assert "SENTINEL" not in caplog.text and "prompt" not in caplog.text
+
+
+def test_a_rate_limit_keeps_its_own_log_line(caplog):
+    _, _, go = run({DEFAULT_ANSWER_MODEL: [ModelFailure("rate")], FALLBACK: [OK]})
+    go()
+    assert "model_failed" not in caplog.text  # the transport logs rate_limited
+
+
 def test_fallback_is_free_only_and_paid_is_never_substituted():
     # explicit paid model without opt-in is skipped; only the free fallback is used
     t, c, go = run({FALLBACK: [OK]}, answer_model=PAID)

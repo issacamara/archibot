@@ -72,7 +72,7 @@ def make_catalog(payload=None, clock=None):
 
 
 def prefs(**kw):
-    base = defaults(["Q01"]).model_dump() | kw
+    base = defaults(["Q01"]).model_dump() | {"free_fallbacks": [FALLBACK]} | kw
     return Preferences(**base)
 
 
@@ -140,10 +140,10 @@ def test_failed_refresh_keeps_last_good_snapshot_or_raises():
 def test_defaults_are_the_approved_named_models():
     p = defaults(["Q01"])
     assert (p.answer_model, p.judge_model) == (
-        DEFAULT_ANSWER_MODEL,
-        DEFAULT_JUDGE_MODEL,
+        "nvidia/nemotron-3.5-super-vl:free",
+        "particle-ai/particle-1:free",
     )
-    assert p.free_fallbacks == [FALLBACK] and not p.paid_opt_in and p.version == 0
+    assert p.free_fallbacks == [] and not p.paid_opt_in and p.version == 0
 
 
 # selection policy
@@ -207,7 +207,9 @@ def test_judge_excludes_answer_model_and_aliases():
         "judge",
         s,
         prefs(free_fallbacks=[FALLBACK]),
-        exclude=("z-ai/glm-5.3",),  # alias of the :free judge default
+        exclude=(
+            DEFAULT_JUDGE_MODEL.removesuffix(":free"),
+        ),  # alias of the :free judge default
     )
     assert [c.model_id for c in result.candidates] == [FALLBACK]
     assert result.skipped[DEFAULT_JUDGE_MODEL] == "not_independent"

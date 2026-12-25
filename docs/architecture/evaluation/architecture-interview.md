@@ -98,7 +98,9 @@ Stop dispatching new model calls immediately on cancellation. Allow the in-fligh
 
 ## 20. Initial model defaults — confirmed
 
-Use nvidia/nemotron-3.5-super-vl:free for answers, z-ai/glm-5.3:free for judging and prime-intellect/intellect-4:free as the alternative, subject to OpenRouter availability. Keep the existing embedding configuration. The owner can change the answer and judge defaults in Settings. Enforce independent judging against the actual answering model after any fallback.
+Use nvidia/nemotron-3.5-super-vl:free for answers and particle-ai/particle-1:free for judging, with no default alternative, subject to OpenRouter availability. The owner can add free fallbacks in Settings. Keep the existing embedding configuration. The owner can change the answer and judge defaults in Settings. Enforce independent judging against the actual answering model after any fallback.
+
+Changed by the owner on 2026-12-25 (issue #184). The first defaults, z-ai/glm-5.3:free for judging and prime-intellect/intellect-4:free as the alternative, were rate limited on most calls in development runs. particle-ai/particle-1:free judged 7 of 10 questions in a full run; it is also rate limited often, so some items can need a retry. The owner chose to stay on free models.
 
 ## 21. Fallback reporting — Option B confirmed
 

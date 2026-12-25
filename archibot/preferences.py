@@ -15,8 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from archibot.catalog import ModelInfo, Role, Snapshot
 
 DEFAULT_ANSWER_MODEL = "nvidia/nemotron-3.5-super-vl:free"
-DEFAULT_JUDGE_MODEL = "z-ai/glm-5.3:free"
-DEFAULT_FREE_FALLBACKS = ("prime-intellect/intellect-4:free",)
+DEFAULT_JUDGE_MODEL = "particle-ai/particle-1:free"
+DEFAULT_FREE_FALLBACKS: tuple[str, ...] = ()
 MAX_LIST = 50
 ModelId = Annotated[str, StringConstraints(min_length=1, max_length=200)]
 

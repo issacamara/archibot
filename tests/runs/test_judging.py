@@ -94,7 +94,7 @@ class Env:
             self.docs, BANK, lambda: self.current,
             lambda: datetime(2026, 12, 1, tzinfo=UTC),
         )  # fmt: skip
-        prefs = defaults(ALL)
+        prefs = defaults(ALL).model_copy(update={"free_fallbacks": [FB]})
         if cfg:
             prefs = prefs.model_copy(update=cfg)
         self.run = self.svc.start(

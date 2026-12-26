@@ -18,7 +18,6 @@ from archibot.index import IndexState
 from archibot.models import ModelClient, ModelFailure, OpenRouterTransport
 from archibot.preferences import (
     DEFAULT_ANSWER_MODEL,
-    defaults,
 )
 from archibot.quota import QuotaExhausted, UsageCounters
 from archibot.selection import plan
@@ -281,7 +280,7 @@ def ask_app(script, *, limit=200, **pref_overrides):
     transport.embed = lambda *a, **k: [[1.0, 0.0, 0.0, 0.0]]
     mc = ModelClient(transport, "p", "f", "embed-model", now=FakeClock())
     prefs_store = FakePreferenceStore()
-    stored = defaults(["Q01"]).model_dump() | pref_overrides | {"version": 1}
+    stored = prefs(**pref_overrides).model_dump() | {"version": 1}
     prefs_store.docs[OWNER] = stored
     store = FakeUsageStore()
     app = create_app(

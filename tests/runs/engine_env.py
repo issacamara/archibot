@@ -11,7 +11,7 @@ from archibot import judging, runs
 from archibot.engine import RECONCILE_PATH, STAGE_PATH, Engine
 from archibot.evaluation import load_bank
 from archibot.models import ModelClient
-from archibot.preferences import DEFAULT_ANSWER_MODEL, defaults
+from archibot.preferences import DEFAULT_ANSWER_MODEL, DEFAULT_JUDGE_MODEL, defaults
 from archibot.quota import UsageCounters
 from archibot.stages import Stages
 from tests.fake_docstore import FakeDocStore
@@ -23,7 +23,7 @@ OWNER = "owner@example.com"
 BANK = load_bank()
 ALL = [q.id for q in BANK.items]
 FB = "prime-intellect/intellect-4:free"
-JUDGE = "z-ai/glm-5.3:free"
+JUDGE = DEFAULT_JUDGE_MODEL
 ANSWER_OK = {
     "status": "answered_full",
     "answer": "Alpha is right.",
@@ -109,7 +109,7 @@ class Env:
         self.svc = runs.RunService(
             self.docs, BANK, lambda: V1, self.now, lambda: f"run{next(n):03d}"
         )
-        prefs = defaults(ALL)
+        prefs = defaults(ALL).model_copy(update={"free_fallbacks": [FB]})
         if cfg:
             prefs = prefs.model_copy(update=cfg)
         # ids=None: no run yet (the integrated suite starts runs through the API)
@@ -141,7 +141,7 @@ class Env:
 
     def other(self, key="k2", ids=("Q05",)):
         """Try to start a second run for the same owner."""
-        prefs = defaults(ALL)
+        prefs = defaults(ALL).model_copy(update={"free_fallbacks": [FB]})
         return self.svc.start(
             OWNER, key, BANK.bank_version, list(ids),
             prefs.answer_model, prefs.judge_model, prefs,

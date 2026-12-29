@@ -1,5 +1,5 @@
 variable "project_id" {
-  description = "GCP project ID of this environment (dev-archivist or prod-archivist)."
+  description = "GCP project ID of this environment (dev-archibot or prod-archibot)."
   type        = string
 }
 
@@ -19,10 +19,36 @@ variable "region" {
   default     = "europe-west1"
 }
 
+variable "github_repository_id" {
+  description = "Immutable numeric ID of the GitHub repository."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[1-9][0-9]*$", var.github_repository_id))
+    error_message = "github_repository_id must be a positive numeric GitHub ID."
+  }
+}
+
+variable "github_repository_owner_id" {
+  description = "Immutable numeric ID of the GitHub repository owner."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[1-9][0-9]*$", var.github_repository_owner_id))
+    error_message = "github_repository_owner_id must be a positive numeric GitHub ID."
+  }
+}
+
 variable "github_repository" {
-  description = "GitHub repository (owner/name) allowed to use Workload Identity Federation."
+  description = "Original owner/name for retaining the legacy IAM members during cutover."
   type        = string
   default     = "issacamara/archivist"
+}
+
+variable "retain_legacy_github_bindings" {
+  description = "Keep the original slug-based mappings and IAM members during the first cutover apply."
+  type        = bool
+  default     = false
 }
 
 variable "billing_account_id" {

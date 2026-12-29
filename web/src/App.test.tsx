@@ -33,7 +33,12 @@ beforeEach(() => {
     if (!r) throw new Error("unexpected fetch");
     return json(r.status, r.body);
   });
-  vi.stubGlobal("fetch", fetchMock);
+  // Owner-only model controls are absent for these tests (403); Ask works without them.
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === "/api/settings" || url === "/api/models"
+      ? Promise.resolve(json(403, { error: "forbidden" }))
+      : (fetchMock as unknown as typeof fetch)(url, init),
+  );
 });
 afterEach(() => vi.unstubAllGlobals());
 

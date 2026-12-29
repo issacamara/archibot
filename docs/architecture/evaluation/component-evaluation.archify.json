@@ -1,0 +1,20 @@
+{
+ "schema_version":1,"diagram_type":"architecture",
+ "meta":{"title":"Evaluation dispatch and stage persistence","output":"component-evaluation.archify.html","quality_profile":"showcase"},
+ "components":[
+ {"id":"owner","type":"external","label":"Owner","sublabel":"Browser","pos":[40,60],"size":[150,70]},
+ {"id":"api","type":"backend","label":"Run API","sublabel":"FastAPI","pos":[300,60],"size":[150,70]},
+ {"id":"tasks","type":"messagebus","label":"Cloud Tasks","sublabel":"Scheduled delivery","pos":[590,60],"size":[150,70]},
+ {"id":"worker","type":"backend","label":"Cloud Run worker","sublabel":"One stage at a time","pos":[590,245],"size":[150,70]},
+ {"id":"state","type":"database","label":"Firestore","sublabel":"Durable progress","pos":[300,245],"size":[150,70]},
+ {"id":"index","type":"cloud","label":"GCS index","sublabel":"Pinned evidence","pos":[590,430],"size":[150,70]},
+ {"id":"provider","type":"external","label":"OpenRouter","sublabel":"Independent models","pos":[900,245],"size":[150,70]}],
+ "connections":[
+ {"id":"access","from":"owner","to":"api","label":"IAP","variant":"security"},
+ {"id":"save","from":"api","to":"state","label":"Save run"},
+ {"id":"enqueue","from":"api","to":"tasks","label":"Queue stage"},
+ {"id":"invoke","from":"tasks","to":"worker","label":"OIDC","variant":"security"},
+ {"id":"commit","from":"worker","to":"state","label":"Checkpoint"},
+ {"id":"retrieve","from":"worker","to":"index","label":"Read version"},
+ {"id":"call","from":"worker","to":"provider","label":"Answer or judge"}]
+}

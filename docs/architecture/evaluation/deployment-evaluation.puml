@@ -1,0 +1,33 @@
+@startuml
+actor Owner
+cloud "GCP environment" {
+ component IAP
+ node "Cloud Run API" as API
+ queue "Cloud Tasks queue archivist-evaluation\n1 dispatch at a time, retry >= 660 s" as Tasks
+ node "Private Cloud Run worker archivist-worker\ninternal ingress, no IAP, min 0 / max 1\nrequest timeout 540 s < lease 600 s" as Worker
+ component "Account archivist-tasks\n(only run.invoker on the worker)" as TasksSA
+ component "Log metric + stale heartbeat alert\n(email to owner)" as Alert
+ component "Ingest job (datastore.user: pin registry)" as Ingest
+ database Firestore
+ storage "GCS indexes" as GCS
+ component "Secret Manager" as Secrets
+}
+cloud OpenRouter
+Owner --> IAP
+IAP --> API
+API --> Tasks
+Tasks --> TasksSA : signs OIDC token
+TasksSA --> Worker : OIDC, audience = worker URL
+Worker --> Alert : reconcile 204 requests
+Ingest --> Firestore : pins
+Ingest --> GCS
+API --> Firestore
+Worker --> Firestore
+Worker --> Tasks
+Worker --> GCS
+API --> GCS
+API --> Secrets
+Worker --> Secrets
+Worker --> OpenRouter
+API --> OpenRouter
+@enduml

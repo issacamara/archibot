@@ -1,0 +1,13 @@
+@startuml
+[*] --> Selecting
+Selecting --> Active : Run selected questions
+Active --> Active : Answer, review, or retry item
+Active --> Saving : Explicit save
+Saving --> Active : Save failed / keep edits
+Saving --> Saved : Save succeeded
+Saved --> Active : Resume or edit
+Saved --> DeleteConfirmation : Delete run
+DeleteConfirmation --> Saved : Cancel or failure
+DeleteConfirmation --> [*] : Delete succeeded
+Active --> [*] : Leave and discard unsaved changes
+@enduml

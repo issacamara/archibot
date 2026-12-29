@@ -23,9 +23,13 @@ locals {
   # grants it on the runtime and ingest service accounts it creates (resource level).
   deployer_roles = [
     "roles/artifactregistry.admin",
+    "roles/cloudtasks.queueAdmin",
     "roles/datastore.owner",
     "roles/iap.admin",
     "roles/iam.serviceAccountAdmin",
+    "roles/logging.configWriter",
+    "roles/monitoring.alertPolicyEditor",
+    "roles/monitoring.notificationChannelEditor",
     "roles/resourcemanager.projectIamAdmin",
     "roles/run.admin",
     "roles/secretmanager.admin",
@@ -69,6 +73,34 @@ resource "google_storage_bucket" "state" {
     }
   }
 
+  # Backstop for stored bootstrap plans (ADR-012 (bootstrap)): lifecycle runs asynchronously, so the apply job
+  # still enforces plan age itself. The 30 day rule above applies to the whole bucket (it has no prefix
+  # match); `bootstrap-plans/` additionally has the 1 day rules below, which delete sooner.
+  lifecycle_rule {
+    condition {
+      age            = 1
+      matches_prefix = ["bootstrap-plans/"]
+      with_state     = "LIVE"
+    }
+    action {
+      type = "Delete"
+    }
+  }
+
+  lifecycle_rule {
+    condition {
+      days_since_noncurrent_time = 1
+      matches_prefix             = ["bootstrap-plans/"]
+    }
+    action {
+      type = "Delete"
+    }
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+
   depends_on = [google_project_service.apis]
 }
 
@@ -86,14 +118,20 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   workload_identity_pool_provider_id = "github-oidc"
   display_name                       = "GitHub OIDC"
 
-  attribute_mapping = {
-    "google.subject"           = "assertion.sub"
-    "attribute.repository"     = "assertion.repository"
-    "attribute.repository_ref" = "assertion.repository + \"/\" + assertion.ref"
-  }
+  attribute_mapping = merge(
+    {
+      "google.subject"              = "assertion.sub"
+      "attribute.repository_id"     = "assertion.repository_id"
+      "attribute.repository_id_ref" = "assertion.repository_id + \"/\" + assertion.ref"
+    },
+    var.retain_legacy_github_bindings ? {
+      "attribute.repository"     = "assertion.repository"
+      "attribute.repository_ref" = "assertion.repository + \"/\" + assertion.ref"
+    } : {}
+  )
 
-  # Only tokens issued for this repository are accepted.
-  attribute_condition = "assertion.repository == \"${var.github_repository}\""
+  # Require both immutable IDs so a rename is safe and a transfer still revokes trust.
+  attribute_condition = "assertion.repository_id == \"${var.github_repository_id}\" && assertion.repository_owner_id == \"${var.github_repository_owner_id}\""
 
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"
@@ -116,18 +154,46 @@ resource "google_service_account" "planner" {
   depends_on = [google_project_service.apis]
 }
 
-# Deployer: only workflows running on the environment branch.
+# Keep the existing state addresses during the first cutover apply.
+moved {
+  from = google_service_account_iam_member.deployer_wif
+  to   = google_service_account_iam_member.deployer_wif[0]
+}
+
+moved {
+  from = google_service_account_iam_member.planner_wif
+  to   = google_service_account_iam_member.planner_wif[0]
+}
+
+# Slug-based members are used only during the first cutover apply.
 resource "google_service_account_iam_member" "deployer_wif" {
+  count = var.retain_legacy_github_bindings ? 1 : 0
+
   service_account_id = google_service_account.deployer.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository_ref/${var.github_repository}/${local.deploy_ref}"
 }
 
-# Planner: any ref of this repository (pull requests included).
 resource "google_service_account_iam_member" "planner_wif" {
+  count = var.retain_legacy_github_bindings ? 1 : 0
+
   service_account_id = google_service_account.planner.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.github_repository}"
+}
+
+# Deployer: only workflows running on the environment branch.
+resource "google_service_account_iam_member" "deployer_wif_by_id" {
+  service_account_id = google_service_account.deployer.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository_id_ref/${var.github_repository_id}/${local.deploy_ref}"
+}
+
+# Planner: any ref of this repository (pull requests included).
+resource "google_service_account_iam_member" "planner_wif_by_id" {
+  service_account_id = google_service_account.planner.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository_id/${var.github_repository_id}"
 }
 
 resource "google_project_iam_member" "deployer" {
@@ -144,8 +210,8 @@ resource "google_project_iam_member" "planner_viewer" {
   member  = "serviceAccount:${google_service_account.planner.email}"
 }
 
-# roles/viewer lacks these four read permissions, which `terraform plan` refresh needs in infra/app
-# (corpus bucket, bucket IAM members, IAP web Cloud Run IAM members). Read-only metadata and IAM policy
+# roles/viewer lacks these read permissions, which `terraform plan` refresh needs in infra/app
+# (corpus bucket, bucket IAM members, IAP web Cloud Run IAM members, the evaluation queue IAM members). Read-only metadata and IAM policy
 # reads only: no object data, no secrets, no writes.
 resource "google_project_iam_custom_role" "planner_extra" {
   project     = var.project_id
@@ -157,6 +223,7 @@ resource "google_project_iam_custom_role" "planner_extra" {
     "storage.buckets.getIamPolicy",
     "iap.web.getIamPolicy",
     "iap.webServices.getIamPolicy",
+    "cloudtasks.queues.getIamPolicy",
   ]
 }
 

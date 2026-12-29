@@ -1,0 +1,110 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Evaluation prototype · Archibot</title>
+<style>
+:root{--bg:#f3f5fa;--ink:#0f172a;--blue:#1e3a8a;--muted:#475569;--line:#d3dbea}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.55 "Atkinson Hyperlegible",system-ui,sans-serif}
+.layout{display:grid;grid-template-columns:13rem minmax(0,1fr);min-height:100vh}aside{background:white;border-right:1px solid var(--line);padding:1.4rem}
+aside strong{display:block;font:700 1.5rem Georgia,serif;margin-bottom:1.6rem}nav span{display:block;padding:.65rem;color:var(--muted)}nav .current{background:#e3e9f8;color:var(--blue);border-radius:8px;font-weight:700}
+main{width:min(100%,72rem);padding:clamp(1rem,4vw,3rem);margin:auto auto auto 0}h1,h2,h3{font-family:Georgia,serif;line-height:1.2;margin-top:0}h1{font-size:clamp(2rem,5vw,3rem);margin:.3rem 0 .75rem}h2{font-size:1.45rem}h3{font-size:1.2rem}
+p{margin:.65rem 0}small,.muted{color:var(--muted)}.card{background:white;border:1px solid var(--line);border-radius:12px;padding:1.2rem;margin-top:1rem}.row{display:flex;gap:.6rem 1rem;align-items:center;flex-wrap:wrap}.spread{justify-content:space-between}
+button{font:inherit;cursor:pointer;border:1px solid #64748b;color:var(--blue);background:white;border-radius:8px;min-height:44px;padding:.45rem .8rem}button.primary{background:var(--blue);color:white;border-color:var(--blue)}button:disabled{opacity:.55;cursor:default}button.danger{color:#991b1b}button[aria-pressed="true"]{background:#e3e9f8;border-color:var(--blue)}:focus-visible{outline:3px solid #2954b8;outline-offset:3px}
+label{display:block;padding:.5rem 0}input,textarea{font:inherit;accent-color:var(--blue)}textarea{width:100%;min-height:5rem;padding:.6rem;border:1px solid #64748b;border-radius:8px}
+progress{width:100%;accent-color:var(--blue)}.work{display:grid;grid-template-columns:minmax(12rem,1fr) minmax(0,2.3fr);gap:1rem}.queue button{text-align:left;width:100%;margin:.25rem 0}fieldset{border:0;padding:0;margin:1rem 0}legend{font-weight:700}dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:1rem;margin:0}dd{margin:0;font-size:1.3rem;font-weight:700}.callout{background:#edf1f8;padding:.85rem;border-radius:8px;margin:1rem 0}dialog{max-width:min(28rem,calc(100% - 2rem));border:1px solid var(--line);border-radius:12px;padding:1.4rem}dialog::backdrop{background:#0f172a66}[hidden]{display:none!important}
+@media(max-width:700px){.layout,.work{display:block}aside{border-right:0;border-bottom:1px solid var(--line);padding:.6rem 1rem}aside strong{margin:.25rem 0}nav{display:flex;flex-wrap:wrap}nav span{padding:.45rem}.queue{max-width:none}}
+</style>
+<div class="layout"><aside><strong>Archibot</strong><nav aria-label="Main"><span>Ask</span><span>Saved answers</span><span class="current" aria-current="page">Evaluation</span></nav></aside>
+<main>
+<small>UX prototype · Sample data</small>
+<p id="status" role="status"></p>
+<section id="home"><h1 tabindex="-1">Evaluation</h1><p class="muted">Review how Archibot answers questions from DAMA-DMBOK2.</p><button class="primary" id="new">New run</button><div class="card"><h2>Saved runs</h2><p id="empty">Your saved evaluation runs will appear here.</p><div id="savedrow" hidden><p id="savedlabel"></p><div class="row"><button id="resume">Resume</button><button class="danger" id="remove">Delete run</button></div></div></div></section>
+<section id="setup" hidden><h1 tabindex="-1">New run</h1><p class="muted">DMBOK2 practice bank · Three sample questions</p><div class="card"><label><input id="all" type="checkbox"> Select all sample questions</label><div id="pick"></div></div><div class="row card"><button id="setupBack">Back</button><button id="start" class="primary" disabled>Run 0 questions</button></div></section>
+<section id="run" hidden><div class="row spread"><h1 tabindex="-1">Review run</h1><button id="back">Back to evaluation</button></div><p id="progressLabel"></p><progress id="progress" aria-labelledby="progressLabel" value="0"></progress><div class="work"><section class="queue card"><h2>Questions</h2><div id="queue"></div></section><section class="card"><h2 id="prompt"></h2><p id="answer"></p><div id="review" hidden><p id="citation" class="muted"></p><div id="rubric" class="callout"></div><fieldset><legend>Verdict</legend><div class="row"><label><input name="grade" type="radio" value="Pass"> Pass</label><label><input name="grade" type="radio" value="Fail"> Fail</label><label><input name="grade" type="radio" value="Skipped"> Skip</label></div></fieldset><label for="note">Review note</label><textarea id="note"></textarea></div><button id="retry" hidden>Retry this question</button></section></div><section class="card"><div class="row spread"><h2>Run summary</h2><small>Practice bank v1 · Sample model</small></div><dl id="summary"></dl></section><div class="card row"><button class="primary" id="save">Save run</button><span class="muted" id="saveState"></span></div></section>
+</main></div>
+<dialog id="confirm" aria-labelledby="dialogTitle"><h2 id="dialogTitle">Delete this run?</h2><p id="dialogText"></p><form method="dialog" class="row"><button value="cancel" autofocus>Cancel</button><button id="confirmCommit" class="danger" value="confirm">Delete run</button><button id="saveLeave" value="save" hidden>Save and leave</button></form></dialog>
+<script>
+const seed = [
+ {id:'Q01',category:'Study',question:'Who should coordinate a shared customer definition?',answer:'Data stewards should work with stakeholders to agree on a definition and record it in the business glossary.',page:90,rubric:'Identify stewardship and the business glossary.'},
+ {id:'Q06',category:'Scenario',question:'How can metadata help locate conflicting revenue calculations?',answer:'Compare the business definitions, then trace the source fields and calculation steps to locate the divergence.',page:441,rubric:'Compare definitions and trace the transformation.'},
+ {id:'Q23',category:'Scenario',question:'What should you check before promising recovery to just before deletion?',answer:'Check which backups and logs are available and what restore points they support.',page:198,rubric:'Verify restore capability against the target time.'}
+];
+const el = id => document.getElementById(id);
+let saved, items=[], active=0, dirty=false, action;
+function screen(id){
+ for(const name of ['home','setup','run'])el(name).hidden=name!==id;
+ el(id).querySelector('h1').focus();
+}
+function home(){
+ el('savedrow').hidden=!saved;el('empty').hidden=!!saved;
+ if(saved)el('savedlabel').textContent='Practice bank v1 · '+saved.filter(q=>q.grade).length+' of '+saved.length+' reviewed';
+ screen('home');
+}
+function count(){
+ const choices=[...el('pick').querySelectorAll('input')], selected=choices.filter(c=>c.checked).length;
+ el('all').checked=selected===choices.length;el('all').indeterminate=selected>0&&selected<choices.length;
+ el('start').textContent='Run '+selected+(selected===1?' question':' questions');el('start').disabled=!selected;
+}
+for(const item of seed){
+ const label=document.createElement('label'), checkbox=document.createElement('input');
+ checkbox.type='checkbox';checkbox.value=item.id;checkbox.onchange=count;
+ label.append(checkbox,' '+item.id+' · '+item.category+' · '+item.question);el('pick').append(label);
+}
+el('all').onchange=()=>{for(const input of el('pick').querySelectorAll('input'))input.checked=el('all').checked;count();};
+function label(q){return q.grade||q.state;}
+function render(){
+ const q=items[active], ready=q.state==='Awaiting review';
+ el('prompt').textContent=q.question;el('answer').textContent=ready?q.answer:q.state==='Service error'?'The answer service did not respond.':'Which source or reporting period should be compared?';
+ el('review').hidden=!ready;el('retry').hidden=q.state!=='Service error';
+ el('citation').textContent='DAMA-DMBOK2 · Printed page '+q.page;el('rubric').textContent='Review rubric · '+q.rubric;
+ for(const input of document.querySelectorAll('[name=grade]'))input.checked=input.value===q.grade;
+ el('note').value=q.note||'';
+ const answered=items.filter(i=>i.state==='Awaiting review').length;
+ el('progress').max=items.length;el('progress').value=answered;el('progressLabel').textContent=answered+' of '+items.length+' answers ready';
+ const counts=['Pass','Fail','Skipped','Awaiting review','Needs clarification','Service error'];
+ el('summary').replaceChildren(...counts.map(name=>{
+   const group=document.createElement('div'), term=document.createElement('dt'), n=document.createElement('dd');
+   term.textContent=name;n.textContent=items.filter(i=>label(i)===name).length;group.append(term,n);return group;
+ }));
+ el('saveState').textContent=dirty?'Unsaved changes':'Saved for this preview';
+ if(!el('queue').children.length){
+   items.forEach((item,i)=>{
+     const button=document.createElement('button');
+     button.onclick=()=>{active=i;render();};el('queue').append(button);
+   });
+ }
+ [...el('queue').children].forEach((button,i)=>{
+   button.textContent=items[i].id+' · '+label(items[i]);button.setAttribute('aria-pressed',String(i===active));
+ });
+}
+function openRun(){el('queue').replaceChildren();render();screen('run');}
+function save(){saved=structuredClone(items);dirty=false;render();el('status').textContent='Run saved in this preview.';}
+el('new').onclick=()=>{el('status').textContent='';screen('setup');};
+el('setupBack').onclick=home;
+el('start').onclick=()=>{
+ const selected=new Set([...el('pick').querySelectorAll('input:checked')].map(input=>input.value));
+ items=seed.filter(q=>selected.has(q.id)).map(q=>({...q,state:q.id==='Q23'?'Service error':q.id==='Q06'?'Needs clarification':'Awaiting review'}));
+ active=0;dirty=true;openRun();
+};
+el('resume').onclick=()=>{items=structuredClone(saved);active=0;dirty=false;openRun();};
+el('save').onclick=save;
+el('retry').onclick=()=>{items[active].state='Awaiting review';dirty=true;render();el('prompt').tabIndex=-1;el('prompt').focus();el('status').textContent='Answer ready.';};
+for(const input of document.querySelectorAll('[name=grade]'))input.onchange=()=>{items[active].grade=input.value;dirty=true;render();};
+el('note').oninput=()=>{items[active].note=el('note').value;dirty=true;el('saveState').textContent='Unsaved changes';};
+function confirm(which){
+ action=which;const deleting=which==='delete';
+ el('dialogTitle').textContent=deleting?'Delete this run?':'Leave with unsaved changes?';
+ el('dialogText').textContent=deleting?'This removes the saved sample run.':'Save the current run or discard any changes since the last save.';
+ el('confirmCommit').textContent=deleting?'Delete run':'Discard changes';el('saveLeave').hidden=deleting;
+ el('confirm').showModal();
+}
+el('remove').onclick=()=>confirm('delete');
+el('back').onclick=()=>dirty?confirm('leave'):home();
+el('confirm').onclose=()=>{
+ const choice=el('confirm').returnValue;
+ if(choice==='confirm'&&action==='delete'){saved=undefined;el('status').textContent='Run deleted.';home();}
+ if(choice==='confirm'&&action==='leave')home();
+ if(choice==='save'&&action==='leave'){save();home();}
+ el('confirm').returnValue='';
+};
+count();
+</script>
+</html>

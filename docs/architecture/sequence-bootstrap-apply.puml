@@ -1,0 +1,78 @@
+@startuml sequence-bootstrap-apply
+title Bootstrap apply from GitHub Actions (dev): registration stub, preflight hashes, two approvals, saved plan, guard twice (ADR-012 bootstrap, ADR-013)
+actor "Owner (issacamara)" as OWN
+participant "Branch main\n(inert stub of the workflow)" as MAIN
+participant "Workflow job preflight\n(no environment, no secret)" as PRE
+participant "GitHub environment\nbootstrap-dev" as ENV
+participant "Workflow job plan" as PLAN
+participant "State bucket\ndev-archibot-tfstate" as GCS
+participant "Workflow job apply" as APPLY
+participant "GCP project\n(IAM, WIF, budget)" as GCP
+
+== Registration on the default branch (ADR-013, one-time, separate production-class PR) ==
+OWN -> MAIN : squash merge of a stub-only PR (one added file, exact-head decision, [skip ci])
+note right of MAIN
+  Stub: same name and inputs, permissions {},
+  no secret, no environment, job always fails.
+  Push to main must not start a prod deploy
+  (prod variables unset or prod reviewer, squash, skip marker).
+end note
+OWN -> MAIN : list workflows, compare stub blob ID with the approved one
+OWN -> PRE : dry run on development with a zero expected commit (stops at preflight, no secret, no GCP)
+
+== Owner preconditions (no Terraform run locally) ==
+OWN -> OWN : ruleset, CODEOWNERS, implementation merged, SHA recorded, development frozen
+OWN -> GCS : copy local state to bootstrap/default.tfstate
+OWN -> GCP : SA bootstrap-runner (disabled), conditioned role grants
+OWN -> GCP : enable SA, create key
+OWN -> ENV : store BOOTSTRAP_SA_KEY, BOOTSTRAP_BILLING_ACCOUNT_ID
+
+== Preflight (before the secret is released) ==
+OWN -> PRE : gh workflow run --ref development (stage, expected commit); the file at development runs, not the stub
+OWN -> OWN : run head branch is development, head SHA equals the recorded SHA, jobs are preflight, plan, apply
+PRE -> PRE : check ref development and triggering_actor
+PRE -> PRE : assert workflow SHA, run SHA and expected commit are identical
+PRE -> PRE : static checks (no external data, provisioner, module, override or tfvars file)
+PRE -> PRE : compare HEAD with expected commit (stops accidental drift only)
+alt any mismatch
+  PRE --> OWN : FAILED before approval 1, no secret released
+end
+PRE --> OWN : commit SHA (audit tree and blob IDs)
+
+== Plan ==
+PLAN -> ENV : request approval 1
+OWN -> OWN : compare commit SHA on the prompt with issue 126 (real control)
+OWN --> ENV : approve (secret released to this job)
+PLAN -> PLAN : check ref and triggering_actor
+PLAN -> PLAN : write backend override
+PLAN -> GCS : init, state object must exist
+PLAN -> GCP : terraform plan -out (output redirected)
+PLAN -> PLAN : guard: resource changes and planned configuration, deny by default
+alt guard fails
+  PLAN --> OWN : FAILED, nothing stored, nothing applied
+end
+PLAN -> GCS : store plan and metadata, bootstrap-plans/
+PLAN --> OWN : guard summary, plan SHA-256 and creation time (job outputs)
+
+== Apply ==
+APPLY -> ENV : request approval 2
+OWN -> OWN : review summary, compare commit SHA again
+OWN --> ENV : approve
+APPLY -> APPLY : check ref and triggering_actor
+APPLY -> GCS : fetch plan, SHA-256 and age (24 h) must match plan job outputs
+alt hash mismatch, too old or stale plan
+  APPLY --> OWN : FAILED, no apply
+end
+APPLY -> APPLY : guard again on the saved plan
+APPLY -> GCP : terraform apply saved plan (state lock held)
+APPLY -> GCS : delete all generations of the plan objects
+APPLY -> GCP : plan -detailed-exitcode, drift check must be 0
+APPLY --> OWN : result summary
+
+== Verify and decommission ==
+OWN -> OWN : Verify deployer identity, Deploy dev auth, plan-dev, dev plan and apply
+OWN -> GCP : disable SA, delete key; after last stage delete SA, billing role, dangling members, expired bindings
+OWN -> ENV : delete secrets and environment
+OWN -> OWN : merge PR removing bootstrap-apply.yml
+OWN -> MAIN : stub leaves main with the next approved promotion (or a main-based removal PR); gh workflow disable is the switch-off
+@enduml

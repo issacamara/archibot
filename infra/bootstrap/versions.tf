@@ -9,8 +9,8 @@ terraform {
   }
 }
 
-# Bootstrap is applied once per project by the owner with their own credentials.
-# State is local for the first apply; README explains the move to the state bucket.
+# Bootstrap is applied by the owner with their own credentials (ADR-005). No backend block is committed:
+# state is local for the first bootstrap, then moved to <project>-tfstate (prefix bootstrap). README explains both.
 provider "google" {
   project = var.project_id
   region  = var.region

@@ -399,7 +399,7 @@ def test_f6_deadline_exhausted_by_embedding_is_busy():
 
 def test_f7_real_route_guards_and_cap_untouched_by_failed_guards():
     c, tr = setup([out(status="no_passage")])
-    cap = c.app.state.cap
+    usage = c.app.state.usage
     body = {"mode": "study", "form": "example", "question": "q"}
     other = {"X-Goog-Authenticated-User-Email": "accounts.google.com:evil@example.com"}
     assert c.post("/api/ask", json=body).status_code == 403  # no identity
@@ -411,9 +411,9 @@ def test_f7_real_route_guards_and_cap_untouched_by_failed_guards():
     )
     assert r.status_code == 400 and r.json()["error"] == "validation"
     assert c.get("/api/ask", headers=IAP).status_code == 405
-    assert cap._count == 0 and tr.calls == []
+    assert usage.used()["total"] == 0 and tr.calls == []
     assert c.post("/api/ask", json=body, headers=IAP).status_code == 200
-    assert cap._count == 1
+    assert usage.used()["total"] == 1
 
 
 def test_incomplete_answer_is_malformed_then_fallback():
@@ -431,7 +431,7 @@ def test_request_rules_and_cap_counts_invalid():
     assert post(c, mode="scenario", form=None).status_code == 200
     assert post(c, question="  ").status_code == 400
     app = c.app
-    app.state.cap.limit = app.state.cap._count + 1
+    app.state.usage.total_limit = app.state.usage.used()["total"] + 1
     assert post(c).status_code == 200  # last allowed
     assert post(c, question=" ").status_code == 429  # invalid body also counted
 

@@ -27,7 +27,7 @@ PLAN_JSON = {
         {"address": "google_a.update", "change": {"actions": ["update"]}},
         {"address": "google_firestore_database.db", "change": {"actions": ["delete"]}},
         {"address": "google_x.y", "change": {"actions": ["delete", "create"]}},
-        {"address": "google_iap_settings.app[0]", "change": {"actions": ["delete"]}},
+        {"address": "google_iap_settings.web[0]", "change": {"actions": ["delete"]}},
         {"address": "google_n.o", "change": {"actions": ["no-op"]}},
     ]
 }
@@ -88,7 +88,7 @@ def test_success_writes_summary_redacted_and_forces_secrets_off(env):
     assert "1 to add, 1 to change, 1 to destroy, 1 to replace" in md
     assert "`google_firestore_database.db` (destroy)" in md
     assert "`google_x.y` (replace)" in md
-    assert "Not a real destroy" in md and "google_iap_settings.app[0]" in md
+    assert "Not a real destroy" in md and "google_iap_settings.web[0]" in md
     assert "GOCSPX" not in md and "owner@example.com" not in md and "@" not in md
     assert "```\nbreakout" not in md
     log = Path(env["FAKE_LOG"]).read_text()

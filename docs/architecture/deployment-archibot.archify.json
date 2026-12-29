@@ -313,7 +313,7 @@
   "boundaries": [
     {
       "kind": "region",
-      "label": "GitHub issacamara/archivist",
+      "label": "GitHub issacamara/archibot",
       "wraps": [
         "deploy_dev",
         "pr_checks",
@@ -323,7 +323,7 @@
     },
     {
       "kind": "region",
-      "label": "GCP project dev-archivist / europe-west1",
+      "label": "GCP project dev-archibot / europe-west1",
       "wraps": [
         "dev_state",
         "dev_wif",
@@ -338,7 +338,7 @@
     },
     {
       "kind": "region",
-      "label": "GCP project prod-archivist / europe-west1",
+      "label": "GCP project prod-archibot / europe-west1",
       "wraps": [
         "prod_ar",
         "prod_wif",

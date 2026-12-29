@@ -226,7 +226,7 @@ def test_examples_validation_loading_and_limit(ui, live):
     expect(ui.get_by_text("Searching the book...")).to_be_visible()
     expect(ui.get_by_role("button", name="Ask", exact=True)).to_be_disabled()
     scan(ui, "ask loading")
-    live.cap.limit = 0
+    live.usage.total_limit = 0
     held.pop().continue_()
     expect(ui.get_by_role("alert")).to_contain_text("daily limit")
     scan(ui, "daily limit")

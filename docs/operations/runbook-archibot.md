@@ -8,16 +8,16 @@ This runbook contains no secrets, e-mail addresses or account IDs. Write real va
 
 ## 0. Conventions
 
-Pick the environment once per shell session. `dev` uses project `dev-archivist`, `prod` uses `prod-archivist` (the Terraform defaults in `env/*.tfvars.example`; use your real IDs if those were taken).
+Pick the environment once per shell session. `dev` uses project `dev-archibot`, `prod` uses `prod-archibot` (the Terraform defaults in `env/*.tfvars.example`; use your real IDs if those were taken).
 
 ```sh
 export ENV=dev                       # or prod
-export P=dev-archivist               # or prod-archivist
+export P=dev-archibot               # or prod-archibot
 export REGION=europe-west1
 export SERVICE=archibot             # Cloud Run service (infra/app local.service_name)
 export JOB=archivist-ingest          # Cloud Run job (infra/app local.job_name)
 export REPO_ROOT="$(git rev-parse --show-toplevel)"   # run this line inside your clone of the repository
-export GH_REPO=issacamara/archivist  # lets `gh` work from any directory (section 3 runs outside the clone)
+export GH_REPO=issacamara/archibot  # lets `gh` work from any directory (section 3 runs outside the clone)
 export BUCKET="$P-corpus"            # corpus bucket (infra/app google_storage_bucket.corpus)
 export REPO="$REGION-docker.pkg.dev/$P/archivist/archivist"   # image repository (deploy-dev.yml)
 ```
@@ -30,7 +30,7 @@ Run `gcloud auth login` and `gcloud auth application-default login` with the own
 
 Agents never perform these (SAD, Prerequisites the owner performs).
 
-1. **GCP projects and billing.** Create `dev-archivist` and `prod-archivist` (or available IDs) and link a billing account to each. Find the billing account ID with `gcloud billing accounts list`. The budget currency (default `EUR`) must equal the billing account currency, or the budget is refused. Your account needs to administer the projects and the billing account.
+1. **GCP projects and billing.** Create `dev-archibot` and `prod-archibot` (or available IDs) and link a billing account to each. Find the billing account ID with `gcloud billing accounts list`. The budget currency (default `EUR`) must equal the billing account currency, or the budget is refused. Your account needs to administer the projects and the billing account.
 2. **Enable the APIs bootstrap itself depends on** (safe to repeat; bootstrap enables the full list afterwards):
    ```sh
    gcloud services enable cloudresourcemanager.googleapis.com serviceusage.googleapis.com \
@@ -59,11 +59,11 @@ terraform apply -var-file=env/$ENV.tfvars
 terraform output
 ```
 
-`terraform output` prints `workload_identity_provider`, `deployer_service_account_email`, `planner_service_account_email` and `state_bucket` (`<project>-tfstate`). Expected resources: state bucket, Workload Identity pool and GitHub provider limited to `issacamara/archivist`, `deployer` (federates only from `refs/heads/development` for `dev`, `refs/heads/main` for `prod`) and `planner` service accounts, the custom role `archivistPlannerExtra`, the APIs, and the monthly budget (5 EUR, alerts at 50, 90, 100 percent actual and 100 percent forecast, sent to billing admins).
+`terraform output` prints `workload_identity_provider`, `deployer_service_account_email`, `planner_service_account_email` and `state_bucket` (`<project>-tfstate`). Expected resources: state bucket, Workload Identity pool and GitHub provider restricted to Archibot's repository and owner IDs, `deployer` (federates only from `refs/heads/development` for `dev`, `refs/heads/main` for `prod`) and `planner` service accounts, the custom role `archivistPlannerExtra`, the APIs, and the monthly budget (5 EUR, alerts at 50, 90, 100 percent actual and 100 percent forecast, sent to billing admins).
 
 **If you applied bootstrap before `archivistPlannerExtra` existed**, re-apply it for each environment (`terraform apply -var-file=env/$ENV.tfvars`); until then the plan job fails at refresh with permission errors.
 
-**Move bootstrap state into its bucket** (optional but recommended, so the state is versioned):
+**Move bootstrap state into its bucket** (optional but recommended for a first bootstrap, so the state is versioned). **Warning: never do this, and never run Terraform in this directory with the old local state, for an environment that has been through the identity cutover (dev, section 2.1).** After that cutover the remote object `gs://<project>-tfstate/bootstrap/default.tfstate` is the source of truth, the local `terraform.tfstate` and any local backend config are stale, and `terraform init -migrate-state` with them can overwrite the newer remote state. The local path stays valid only for a first bootstrap of an environment with no remote state yet, such as prod:
 
 ```sh
 cat > backend_override.tf <<EOF
@@ -77,7 +77,15 @@ EOF
 terraform init -migrate-state      # answer yes
 ```
 
-Repeat sections 2 to 4 for `prod` when you promote (section 9); the dev apply of `infra/app` needs prod bootstrap first only if you set `prod_deployer_email`.
+Repeat section 2 (not 2.1, which is dev only; prod bootstrap stays a manual owner step) and sections 3 and 4 for `prod` when you promote (section 9); the dev apply of `infra/app` needs prod bootstrap first only if you set `prod_deployer_email`.
+
+### 2.1 Dev bootstrap after the identity cutover
+
+The dev identity cutover (issue #138) ran once through a temporary approval-gated workflow, which has since been removed (ADR-012 decision D4); the record is on issue #126 and in [bootstrap-apply-design.md](../architecture/bootstrap-apply-design.md). Prod, and any later bootstrap change through CI, need a new ADR amendment.
+
+For **dev**, the remote object `gs://<project>-tfstate/bootstrap/default.tfstate` is the source of truth. Any older local `terraform.tfstate` is stale: never migrate, re-upload or use it. To run Terraform for dev bootstrap, work from a fresh copy of the directory with the `backend "gcs"` override of section 2 and plain `terraform init`, without `-migrate-state`.
+
+An inert registration stub of the removed workflow (blob `9398e91b4a6224305e4cfc8fb9e031f90e08238b`, ADR-013) stays on `main` until the next approved promotion that carries the removal. `gh workflow disable bootstrap-apply.yml` switches it off before then. Record on issue #126 when it leaves `main`.
 
 ## 3. Repository variables
 
@@ -100,7 +108,7 @@ gh variable set DEV_IAP_OAUTH_CLIENT_ID --body "<id>.apps.googleusercontent.com"
 gh variable set DEV_SECRETS_READY       --body "true"
 ```
 
-Optional `DEV_TF_EXTRA_VARS` is a JSON object of other non-secret `infra/app` variables such as `ask_daily_limit`, `ask_min_score` and `ask_top_k` (same for `<ENV>_TF_EXTRA_VARS` in the plan workflow); `region` is not read from it: both deploy workflows pass their own `REGION` value to Terraform so the two cannot diverge. **When dev uses `prod_deployer_email`, put it here** (`{"prod_deployer_email":"deployer@prod-archivist.iam.gserviceaccount.com"}`), otherwise the next CI apply removes the prod read binding. Behaviour when variables are missing (`deploy-dev.yml`, step "Check configuration"): `DEV_GCP_WIF_PROVIDER`, `DEV_GCP_DEPLOYER_SA`, `DEV_GCP_PROJECT_ID` or `DEV_OWNER_EMAIL` unset makes the run end with a "Deploy dev skipped" warning and nothing is applied; `DEV_SECRETS_READY` not `true` or `DEV_IAP_OAUTH_CLIENT_ID` unset makes it apply Terraform only ("apply only" warning).
+Optional `DEV_TF_EXTRA_VARS` is a JSON object of other non-secret `infra/app` variables such as `ask_daily_limit`, `ask_min_score` and `ask_top_k` (same for `<ENV>_TF_EXTRA_VARS` in the plan workflow); `region` is not read from it: both deploy workflows pass their own `REGION` value to Terraform so the two cannot diverge. **When dev uses `prod_deployer_email`, put it here** (`{"prod_deployer_email":"deployer@prod-archibot.iam.gserviceaccount.com"}`), otherwise the next CI apply removes the prod read binding. Behaviour when variables are missing (`deploy-dev.yml`, step "Check configuration"): `DEV_GCP_WIF_PROVIDER`, `DEV_GCP_DEPLOYER_SA`, `DEV_GCP_PROJECT_ID` or `DEV_OWNER_EMAIL` unset makes the run end with a "Deploy dev skipped" warning and nothing is applied; `DEV_SECRETS_READY` not `true` or `DEV_IAP_OAUTH_CLIENT_ID` unset makes it apply Terraform only ("apply only" warning).
 
 ## 4. First deploy (staged: `secrets_ready`)
 
@@ -201,12 +209,12 @@ Written against `archibot/api.py` and `archibot/index.py` as merged into `epic/5
 
 The index is loaded once at startup, never reloaded. Behaviour of the other endpoints (all errors use the `{error, message}` envelope of `docs/architecture/contracts/openapi.yaml`; a missing or unlisted principal is 403 `forbidden`, never 401):
 
-- `POST /api/ask`: 200 with `status` one of `answered_full`, `answered_partial`, `out_of_scope`, `no_passage`, `clarify`; 400 `validation`; 429 `daily_limit` once `ask_daily_limit` calls were counted for the day (UTC) on the single instance (the counter is in memory and restarts at 0 with a new revision); 503 `not_ready` while no index is loaded (see the reasons above); 503 `busy` with a `Retry-After` header (seconds, at most 300) when both generation models, or the embedding model, are unavailable (10.6); 500 `internal` for an unexpected error, with a generic message.
+- `POST /api/ask`: 200 with `status` one of `answered_full`, `answered_partial`, `out_of_scope`, `no_passage`, `clarify`; 400 `validation`; 429 `daily_limit` (with `Retry-After` until 00:00 UTC) once `ask_daily_limit` model calls were counted for the day (UTC) in the shared Firestore document `usage_counters/<YYYY-MM-DD>` (`total`, `interactive`, `evaluation`; it survives restarts and is shared with the evaluation worker, which stops at `EVALUATION_DAILY_LIMIT`, default 150, so 50 calls stay available to Ask; a counter store failure returns 500 `internal` and never allows the call); 503 `not_ready` while no index is loaded (see the reasons above); 503 `busy` with a `Retry-After` header (seconds, at most 300) when both generation models, or the embedding model, are unavailable (10.6); 500 `internal` for an unexpected error, with a generic message.
 - `GET /api/entries`, `PATCH`, `DELETE` need only Firestore and keep working while asks are `not_ready` or `busy`: list returns up to 500 saved entries, `PATCH` changes the question or answer (the citations are fixed when saved), `DELETE` answers 204 and 404 for an id that does not exist. `POST /api/entries` also needs the index (503 `not_ready` without it) because it rebuilds the citations from the cited passage ids. A Firestore failure is 500 `internal` ("Saved entries are unavailable.") with only the exception class in the log.
 
 ## 7. Routine deploy
 
-Merging a human-approved PR into `development` triggers `.github/workflows/deploy-dev.yml` (also `gh workflow run deploy-dev.yml --ref development`). Follow it with `gh run list --workflow deploy-dev.yml --limit 3` and `gh run view <run-id>`; the job summary is the deployment record (commit, image digest, candidate revision, previous revision, first-deploy flag, smoke, traffic shift, drift exit code, model IDs). The workflow, in order: Terraform plan with destroy guard (fails if the plan deletes or replaces the Firestore database or a storage bucket), apply of that saved plan, drift check (exit 0 required), build and push `sha-<commit>` with the digest captured, record and pin the serving revision, `gcloud run deploy --image <repo>@<digest> --no-traffic --tag cand-<sha7>` with the service environment from `terraform output service_runtime` (ADR-009), a check that the candidate's env matches that output (`env-matches`, fails before any traffic moves), smoke of the candidate URL through IAP (`/`, `/health`, `GET /api/entries`, one `POST /api/ask`; `busy` is a warning), traffic shift to the candidate and the same digest on `archivist-ingest`. Terraform does not change the service environment after creation (ADR-009), so an env or config change in `infra/app` takes effect on the candidate of the same run and is verified before traffic moves. A Terraform change to another template field (service account, scaling, resources, probe) can still return Cloud Run 409 `Revision named ... already exists`: deploy a no-traffic revision with the target values, re-run the apply, and raise an issue to widen ADR-009. A failing smoke leaves traffic on the previous revision and the failing revision stays without traffic for diagnosis; open a defect. A failure while shifting rolls traffic back to the previous revision automatically.
+Merging a human-approved PR into `development` triggers `.github/workflows/deploy-dev.yml` (also `gh workflow run deploy-dev.yml --ref development`). Follow it with `gh run list --workflow deploy-dev.yml --limit 3` and `gh run view <run-id>`; the job summary is the deployment record (commit, image digest, candidate revision, previous revision, first-deploy flag, smoke, traffic shift, drift exit code, model IDs). The workflow, in order: Terraform plan with destroy guard (fails if the plan deletes or replaces the Firestore database or a storage bucket), apply of that saved plan, drift check (exit 0 required), build and push `sha-<commit>` with the digest captured, record and pin the serving revision, `gcloud run deploy --image <repo>@<digest> --no-traffic --tag cand-<sha7>` with the service environment from `terraform output service_runtime` (ADR-009), a check that the candidate's env matches that output (`env-matches`, fails before any traffic moves), smoke of the candidate URL through IAP (`/`, `/health`, `GET /api/entries`, one `POST /api/ask`; `busy` is a warning), traffic shift to the candidate and the same digest on `archivist-ingest`. Terraform does not change the service environment after creation (ADR-009), so an env or config change in `infra/app` takes effect on the candidate of the same run and is verified before traffic moves. A Terraform change to another template field (service account, scaling, resources, probe) can still return Cloud Run 409 `Revision named ... already exists`: deploy a no-traffic revision with the target values, re-run the apply, and raise an issue to widen ADR-009. A failing smoke leaves traffic on the previous revision and the failing revision stays without traffic for diagnosis; open a defect. A failure while shifting rolls traffic back to the previous revision automatically. After the API shift the `worker` job rolls the private evaluation worker the same way (10.8) and rolls the API back too if the worker rollout fails.
 
 Housekeeping: each deploy leaves a `cand-<sha7>` tag; prune with `gcloud run services update-traffic "$SERVICE" --region "$REGION" --project "$P" --remove-tags=cand-<sha7>`. Only one deploy runs at a time (`concurrency: deploy-dev`, never cancelled, because cancelling an apply leaves a state lock).
 
@@ -224,6 +232,8 @@ The previous revision name is in the deploy job summary. The rolled-back revisio
 ### 8.2 Image digest
 
 To return to a specific earlier image (and to keep the ingest job on a matching image):
+
+After a failed `worker` job of the deploy workflows the API and worker traffic are restored but the ingest job stays on the new image: run the last command below with the previous digest to restore it (see 10.8, Rollout and rollback).
 
 ```sh
 gcloud artifacts docker images list "$REPO" --include-tags --project "$P"     # tags are sha-<commit>
@@ -343,7 +353,7 @@ State: bucket `<project>-tfstate`, prefix `app` (`bootstrap` once migrated), ver
 
 ### 10.5 Budget alert response
 
-Alerts (50, 90, 100 percent actual, 100 percent forecast of 5 EUR a month per project) go to billing admins. Open Billing, Reports, filter by the project and group by SKU. Normal cost is near zero (scale to zero, max 1 instance, free Gemini quota). If it is not: check Cloud Run request count and logs for the service for loops or abuse (IAP should keep outsiders out), Artifact Registry and bucket sizes, and a Gemini key attached to a billed project. To stop spend quickly, disable the key (`gcloud secrets versions disable ...`, 10.4) and, if Cloud Run itself is the source, remove the IAP accessor with `gcloud iap web remove-iam-policy-binding` (same flags as 10.4) until the cause is fixed. **Removing the IAP accessor locks the owner out** of the app and makes `terraform plan` show drift until it is restored with the add command of 10.4 (or a Terraform apply). To change the budget, change `budget_amount` or `budget_currency` in `infra/bootstrap` and re-apply as the owner. The cap on asks per day is the `ask_daily_limit` variable (default 200; set it through `DEV_TF_EXTRA_VARS`).
+Alerts (50, 90, 100 percent actual, 100 percent forecast of 5 EUR a month per project) go to billing admins. Open Billing, Reports, filter by the project and group by SKU. Normal cost is near zero (scale to zero, max 1 instance, free Gemini quota). If it is not: check Cloud Run request count and logs for the service for loops or abuse (IAP should keep outsiders out), Artifact Registry and bucket sizes, and a Gemini key attached to a billed project. To stop spend quickly, disable the key (`gcloud secrets versions disable ...`, 10.4) and, if Cloud Run itself is the source, remove the IAP accessor with `gcloud iap web remove-iam-policy-binding` (same flags as 10.4) until the cause is fixed. **Removing the IAP accessor locks the owner out** of the app and makes `terraform plan` show drift until it is restored with the add command of 10.4 (or a Terraform apply). To change the budget, change `budget_amount` or `budget_currency` in `infra/bootstrap` and re-apply as the owner. The cap on model calls per UTC day is the `ask_daily_limit` variable (default 200, shared by Ask and evaluation; set it through `DEV_TF_EXTRA_VARS`). There are no monetary limits in the counters.
 
 ### 10.6 Gemini quota and `busy`
 
@@ -356,6 +366,60 @@ The generation models and, with the Gemini backend, the embedding model are on t
 ### 10.7 Tuning retrieval (`ASK_MIN_SCORE`, `ASK_TOP_K`)
 
 `POST /api/ask` keeps retrieved passages scoring at least `ASK_MIN_SCORE` (cosine, 0 to 1, default 0.30) and reads at most `ASK_TOP_K` (1 to 20, default 8). With nothing above the floor the answer is `no_passage` and no model is called. Invalid values stop the app at startup (the revision fails its probe; the log names the variable). The startup log line `ask_tuning` shows the values in force, and each ask logs `best` (top score) and `above` (passages over the floor), never text. During the trial: many `no_passage` with a `best` just under the floor means lower it; answers citing unrelated passages mean raise it. The values are Terraform inputs: set `ask_min_score` and `ask_top_k` (validated, defaults 0.30 and 8) in `env/$ENV.tfvars` and in `DEV_TF_EXTRA_VARS`/`PROD_TF_EXTRA_VARS` (keep both identical), then apply (CI does on the next push). Do not edit the service environment by hand: Terraform ignores the service env after creation (ADR-009), so the change takes effect on the next Deploy dev run (every `development` merge, or `gh workflow run deploy-dev.yml --ref development`), which rolls it onto the candidate and overwrites hand edits; the `env-matches` gate shows any difference. An empty value is treated as unset. The `archibot.*` loggers write INFO lines to stderr (Cloud Logging), so `ask_tuning` appears at startup and `ask best=... above=...` on each ask.
+
+### 10.8 Evaluation worker, queue and alerts (issue #101, evaluation ADR-012)
+
+What exists per environment (`infra/app/worker.tf`): Cloud Run service `archivist-worker` (no IAP, ingress internal only, min 0 and max 1 instance, own account `archivist-worker`), Cloud Tasks queue `archivist-evaluation` (one dispatch at a time), account `archivist-tasks` (the queue's OIDC identity and the worker's **only** `roles/run.invoker` member), `roles/cloudtasks.enqueuer` on the queue for the worker and the API runtime accounts, `roles/datastore.user` (default database only) for the worker and, for the pin registry (#93), the ingest job, the notification channel (email to `owner_email`), the log metric `evaluation_worker_heartbeat` and the alert policy "Evaluation worker heartbeat stale".
+
+**Timing contract (the lease is not renewed).** The engine takes a 600 s lease per stage (`archibot.engine.LEASE_TTL_S`) and does not renew it during a provider call. Therefore: Cloud Run request timeout (`worker_request_timeout_seconds`, 540) < lease TTL (`evaluation_lease_ttl_seconds`, 600) < Cloud Tasks minimum retry spacing (`tasks_retry_min_backoff_seconds`, 660). A request that outlived the lease could lose its result as `uncertain_attempt`; a retry that arrived early would only get a 503 while the lease is live. Terraform refuses a plan that breaks the order (`terraform_data.worker_timing`), and `tests/test_infra_worker_contract.py` fails when the variable differs from `LEASE_TTL_S`. The Cloud Tasks per-task dispatch deadline is set by the sender, not the queue: `archibot/cloudtasks.py` sets `dispatchDeadline` to 570 s on every task (above the 540 s Cloud Run timeout, below the 600 s lease; `tests/test_worker_app.py` checks the window). The Cloud Run timeout still ends every attempt first.
+
+Settings: `evaluation_daily_limit` (150) is the evaluation share of `ask_daily_limit` (200) and must not exceed it; it reaches the API and the worker as `EVALUATION_DAILY_LIMIT`. Set variables through the tfvars or `<ENV>_TF_EXTRA_VARS`.
+
+**Stale heartbeat alert.** The worker writes `evaluation_worker/heartbeat` (Firestore) on every reconciliation, and the reconciliation task reschedules its successor every 5 minutes, unconditionally, once any run was dispatched (`Engine.reconcile` calls `_ensure_reconciler` first; it does not stop when no run is active, so the heartbeat metric keeps reporting and idleness cannot raise the alert). The metric counts reconciliations that answered 204 in the Cloud Run request log; no successful reconciliation for `heartbeat_stale_minutes` (20) sends the alert email. Unverified: the expectation that an environment that never dispatched a run raises no alert rests on Cloud Monitoring not evaluating an absence condition for a metric that has never reported; confirm it on the first dev apply (watch the policy for 30 minutes before the first run). When it fires:
+
+```sh
+gcloud tasks queues describe archivist-evaluation --location "$REGION" --project "$P"      # state RUNNING, not PAUSED
+gcloud tasks list --queue archivist-evaluation --location "$REGION" --project "$P" --limit 10
+gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="archivist-worker" AND severity>=WARNING' --project "$P" --limit 20 --freshness 2h
+```
+
+Check the heartbeat document in the Firestore console (`evaluation_worker/heartbeat`, field `at`). If the queue holds no reconciliation task, any dispatch of a run (starting, resuming or retrying a run in the app) schedules the next reconciliation again; if the worker answers 403 the invoker or audience is wrong (below); 503 `stage_error`/`reconcile_error` lines name only an exception type. Pause the run in the app while diagnosing; a paused run is never dispatched.
+
+**Denied-call and privacy verification** (also run by the `worker` job of both deploy workflows against the candidate): `python3 scripts/deploy_worker.py private <service.json>` (internal ingress, no IAP, min 0, max 1, timeout below the lease), `invokers <policy.json> archivist-tasks@<project>.iam.gserviceaccount.com` (exactly one invoker, no `allUsers`/`allAuthenticatedUsers`), `command <revision.json>` (`uvicorn --factory archibot.worker_app:create_app`), and `denied <url>` (no token, and the deployer's ID token for the worker audience: both must be 401, 403 or 404; the worker's internal ingress answers outside callers 404). Manually: `gcloud run services get-iam-policy archivist-worker --region "$REGION" --project "$P"` lists only the tasks account.
+
+**Rollout and rollback.** `deploy-dev.yml`/`deploy-prod.yml` job `worker` runs after the API shift: it pins traffic to the serving worker revision, deploys the image digest as a no-traffic candidate with the worker command, runs the checks above, then shifts traffic. A failure at any step rolls the worker back to its previous revision (if it was shifted) and the API to `needs.deploy.outputs.previous_revision`, and in dev removes the `verified-<sha>` image tag so the image is not promoted. Manual: `gcloud run services update-traffic archivist-worker --region "$REGION" --project "$P" --to-revisions=<previous>=100` and section 8.1 for the API. Queued work is not lost by a worker rollback: tasks retry, and the engine reconciles leases and unsent intents. The `deploy` job has already moved the ingest job to the new image, and the `worker` job's rollback restores only the worker and the API traffic, so after a worker-only failure the API and the ingest job can run different images; restore the ingest job by hand to the previous digest (section 8.2: `gcloud run jobs update "$JOB" --image "$REPO@<previous-digest>"`) so they match.
+
+**Scale to zero (configuration, not idle behaviour).** The service is configured min 0, max 1, so it needs no always-on instance and a fresh environment has none until the first task. After the first run was dispatched, the 5-minute reconciliation chain (above) sends a request every 5 minutes, and Cloud Run normally keeps an instance resident for some minutes after a request, so expect the worker to be warm most of the time rather than at zero instances. Cost stays low because billing is per request (CPU is only allocated during requests), but do not use `instance_count` of 0 as a health or idle check. Record the observed `run.googleapis.com/container/instance_count` over a day after the first deploy; it is not measured yet. The deploy-time check (`scripts/deploy_worker.py private`) verifies the configuration (min 0, max 1), not the idle instance count.
+
+**Recovery.** Pause or cancel from the app first. A paused queue: `gcloud tasks queues resume archivist-evaluation --location "$REGION" --project "$P"`. Do not purge the queue by hand: unsent intents and tasks that never ran are re-created by the engine's reconciliation (deterministic task names), but a purge discards the wake-ups of quota waits until then. `uncertain_attempt` items are retried from the app (never automatically). Quota waits are normal states, not failures (10.6). Terraform state, locks and IAM recovery are in 10.3.
+
+### 10.9 Verifying the evaluation workflow (issue #102)
+
+**Offline suite (no live model, no GCP).** `tests/integration/` drives the whole feature the way production does: the owner API over HTTP starts and controls runs, every queued task is delivered to the private worker app over HTTP, and the real engine, scoring, quota counters, run store and pin registry do the work. Only the model transport (scripted) and the queue (an in-memory recorder) are fake. Each test runs on the in-memory stores and again on the Firestore emulator (isolated project) when `FIRESTORE_EMULATOR_HOST` is set. `tests/e2e/test_integrated_workflow.py` is the Chromium journey (all 70 questions from the UI, pause and resume, quota wait, the report and a near-miss review, axe on each state). Run them exactly as CI does:
+
+```sh
+export FIRESTORE_EMULATOR_HOST=127.0.0.1:8080      # docker run -p 8080:8080 ...cloud-sdk:emulators gcloud emulators firestore start --host-port=0.0.0.0:8080
+uv run pytest tests/integration                     # about 50 s with the emulator, 7 s without
+npm --prefix web run build
+uv run --frozen --with-requirements tests/e2e/requirements.txt pytest tests/e2e --browser chromium   # or --browser-channel chrome with an installed Chrome
+```
+
+The suite proves, with counts and states rather than timing: all 70 questions through answer, judge, score and report with one answer and one judge attempt each and 140 counted calls; the rubric reaches the judge only; replaying every task repeats nothing; the 200/150/50 shared counters with Ask; a wait at 150 evaluation calls that resumes after 00:00 UTC without repeating any stage and without calls before then; settings and model selection, the paid opt-in and a free-only fallback with a judge that differs from the answerer; pause, resume, cancel, retry of the failed stage only; a crash after a call started (flagged `uncertain_attempt`, never repeated, explicit retry only) and before any call (redispatched); a pinned index surviving cleanup and rotation until its run is deleted; owner-only access and cross-owner denial for every owner route and the worker; review overrides with ETag conflicts; and the 79.9999999 near miss shown as 80.0 beside Fail.
+
+**What only a deployed development environment can show.** Cloud Tasks delivering to the internal-only worker with an OIDC token, the worker's instance count, the heartbeat alert, IAM denials and quota wake-up against real time are properties of GCP, not of the code, and are not proven by the suite or by CI (the CI `plan-dev` check also fails at the Google authentication step, a repository-wide workload identity problem that is not part of this change). After the epic merges and the Deploy dev run for the merge commit is green, tick each item and link the evidence in the epic:
+
+1. Deploy dev: the `worker` job passed (candidate, checks, shift). Record the run URL, image digest and the worker revision.
+2. Configuration: `gcloud run services describe archivist-worker --region "$REGION" --project "$P" --format='value(spec.template.metadata.annotations)'` shows ingress `internal`, min 0, max 1; `gcloud run services get-iam-policy archivist-worker --region "$REGION" --project "$P"` lists only `archivist-tasks@`; `gcloud tasks queues describe archivist-evaluation --location "$REGION" --project "$P"` is RUNNING with one concurrent dispatch.
+3. Denied calls: `python3 scripts/deploy_worker.py denied <worker url>` (no token and the deployer's token must be 401, 403 or 404); an anonymous request to the API URL is refused by IAP; a signed-in non-owner is refused by IAP (and `/api/evaluations` answers 403 to any principal that is not the single owner).
+4. Cloud Tasks reaches the private worker: the owner starts a one-question run (the only step that calls a live model: two calls). The Cloud Run request log of `archivist-worker` shows `POST /internal/evaluation-stage` answered 204 for the task, and then `POST /internal/evaluation-reconcile` answered 204 about every 5 minutes (a 403 means the invoker or audience is wrong, 10.8). The run finishes and the report opens.
+5. Heartbeat: the Firestore document `evaluation_worker/heartbeat` (`at`) is less than 10 minutes old; the policy "Evaluation worker heartbeat stale" exists; watch it for 30 minutes before the first run and confirm an environment that never dispatched raises no alert (an open item in 10.8). Optional drill: pause the queue for more than `heartbeat_stale_minutes` (20), confirm the email, resume the queue (`gcloud tasks queues resume ...`).
+6. Scale: record `run.googleapis.com/container/instance_count` for `archivist-worker` over one day (Cloud Monitoring metrics explorer). Expect an instance resident most of the time after the first run (10.8), at most one.
+7. Quota wake-up: with the allowance used (or a temporary lower `evaluation_daily_limit` through the tfvars, reverted after) a run shows "Waiting for quota reset" and continues by itself after 00:00 UTC without a second answer or judge attempt for any question. Record the run and the two UTC days' counter documents (Firestore `usage_counters/<YYYY-MM-DD>`: `total`, `evaluation`, `interactive`).
+8. Pinned index: while a run is kept in history, the Firestore document `evaluation_index_pins/<index version>` of its index exists and names the run. Index cleanup runs after each successful ingest and keeps the newest 3 versions (`RETAIN_VERSIONS`), so the pinned version is proven only when a later ingest has pushed it out of that window: then it is still present under `gs://$BUCKET/index/` and the `ingest done ... pruned=` log line does not count it. After the run is deleted in the app, the next ingest prunes it. The ingest job's `roles/datastore.user` (Terraform since #101) is a precondition: without it pruning is skipped and every index stays. Treat this item as open until a real re-ingest has been observed.
+9. Ask regression: ask a question while the run is active and after it ends; both answer and the 50 calls reserved for Ask remain (Ask returns 429 only after 200 shared calls).
+10. Rollback readiness: confirm 10.8 (rollout and rollback) names the previous worker revision and API revision for this deploy.
+
+The owner runs the live 70-question bank after this checklist; no live evaluation is part of the automated checks.
 
 ## 11. Emergency hotfix
 
@@ -381,6 +445,9 @@ Deploying the merged hotfix (the promotion path cannot: the hotfix head has no d
 | Schema migration | None in this design; entries carry `schema_version: 1` so a later change can migrate in place |
 | Infrastructure failure, failed apply, stuck lock, corrupt state, lost WIF or IAP configuration | 10.3 |
 | First-deploy 503 | Section 4, step 5 and section 5 |
+| Evaluation worker stalled, stale heartbeat alert, queue or invoker fault | 10.8 |
+| Verify the evaluation workflow offline or on the deployed development environment | 10.9 |
+| Worker rollout fails or must be rolled back | 10.8 (rollout and rollback) |
 | Budget alert | 10.5 |
 | Leaked or lost secret | 10.4 |
 
@@ -400,6 +467,7 @@ Items that nothing in the repository can prove until a real run on dev:
 10. `deploy-prod.yml` (issue #22 merged; hotfix path, tree check and verified tag from issue #43) has only static and stub-binary checks; its live behaviour (digest copy with `--prefer-index=false`, `HEAD^2` resolution, `verified-<sha>` lookup and `gcloud artifacts docker tags add`, the hotfix build from a worktree, prod smoke, `prod` environment protection) is proven at the first production promotion or hotfix, which belongs to the later release.
 11. The env roll of ADR-009 (`--env-vars-file` together with `--set-secrets` in one `gcloud run deploy`, `terraform output` readable by the deployer SA, no Cloud Run 409, drift 0 after apply, `env-matches` against the real revision JSON) has unit, workflow-structure and `terraform test` coverage only; it is proven by the first Deploy dev run after the #58 change merges and, for prod, at its first promotion.
 12. Accepted risks: EEA paid-only clause (T13) and the IAP OAuth client secret in Terraform state (T12).
+13. The evaluation worker rollout (issue #101) is unproven until the first Deploy dev run after the epic merges: the owner must first re-apply `infra/bootstrap` (new deployer roles `roles/cloudtasks.queueAdmin` (queue create, update, delete and queue IAM, no task-level permission; chosen over `roles/cloudtasks.admin` by the owner; the exact permission list could not be read from the role documentation here, so confirm the first dev plan and apply need nothing more), `roles/logging.configWriter`, `roles/monitoring.alertPolicyEditor`, `roles/monitoring.notificationChannelEditor` and the planner permission `cloudtasks.queues.getIamPolicy`); Cloud Tasks must be able to call the internal-only worker URL (documented to work for same-project Cloud Tasks; verify with the first reconciliation answering 204 in the worker request log); the `evaluation_worker_heartbeat` log metric needs the first reconciliation before the absence alert can fire; the first apply creates the worker service with the placeholder image and the API revision shifts before the `worker` job rolls the worker out, so tasks dispatched in that window reach the placeholder or an older worker, fail and retry (queue retry from 660 s, 10 attempts) and the 5-minute reconciliation re-sends tasks that never ran; start no evaluation run until the `worker` job of the first Deploy dev run has finished; the `worker` job checks (`scripts/deploy_worker.py`) and the ID token for the worker audience are exercised only by that run. The post-merge verification checklist for these items is 10.9.
 
 ## 14. Verified against
 
@@ -426,3 +494,11 @@ Commit `bfb6ce9` (tip of `epic/5`) unless stated; sections 9, 11 and 13 item 10 
 | Gemini quota reset 08:00 UTC and 300 s cap | `archibot/models.py` (`RETRY_AFTER_CAP_S`, reset at 08:00 UTC); on `epic/5` |
 | Vertex gap | `archibot/models.py` `from_env`; follow-up issue #40 |
 | Not verifiable offline | The `(live run #24)` items and section 13 |
+
+## Cutover from the `archivist` service (ADR-014)
+
+The deploy that creates `archibot` leaves the old `archivist` service running. Sign in at the new URL, ask a question and check the saved entries. Then delete the old service, once per environment that had it:
+
+```sh
+gcloud run services delete archivist --region "$REGION" --project "$P"
+```

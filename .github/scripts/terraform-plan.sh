@@ -79,10 +79,10 @@ run() {
   echo "::group::terraform plan (redacted)"; cat "$RUNNER_TEMP/plan.txt"; echo "::endgroup::"
 
   # Only addresses and counts are taken from the JSON; no attribute values are ever printed from it.
-  # google_iap_settings.app exists only when secrets_ready is true; this plan forces it false, so a delete
+  # google_iap_settings.web exists only when secrets_ready is true; this plan forces it false, so a delete
   # of it is an artifact of the speculative inputs, not a real destroy. It is reported separately.
   jq -r '
-    def gated: .address | test("^google_iap_settings\\.app(\\[|$)");
+    def gated: .address | test("^google_iap_settings\\.web(\\[|$)");
     [.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])] as $c
     | ($c | map(select(.change.actions == ["delete"] and (gated | not)))) as $del
     | ($c | map(select(.change.actions | length == 2))) as $rep
@@ -114,7 +114,7 @@ run() {
       printf 'Not a real destroy (secrets-gated, see note):\n%s\n\n' "$gated"
     fi
     # shellcheck disable=SC2016 # backticks are literal Markdown
-    printf '_Secrets note: plans run with `secrets_ready=false` and no `iap_oauth_client_id` so the planner never reads Secret Manager. Once `secrets_ready` is true in the applied state, this plan shows two standing changes: `GEMINI_API_KEY` removed from both the Cloud Run service and the ingest job. `google_iap_settings.app` is listed as secrets-gated. The real apply plan keeps all three._\n\n'
+    printf '_Secrets note: plans run with `secrets_ready=false` and no `iap_oauth_client_id` so the planner never reads Secret Manager. Once `secrets_ready` is true in the applied state, this plan shows two standing changes: `GEMINI_API_KEY` removed from both the Cloud Run service and the ingest job. `google_iap_settings.web` is listed as secrets-gated. The real apply plan keeps all three._\n\n'
     printf '<details><summary>Full plan (redacted, truncated to %s characters)</summary>\n\n```text\n' "$limit"
     head -c "$limit" "$RUNNER_TEMP/plan.txt"
     if [ "$(wc -c < "$RUNNER_TEMP/plan.txt")" -gt "$limit" ]; then printf '\n... truncated; see the redacted job log for the rest ...'; fi

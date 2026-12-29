@@ -1,0 +1,18 @@
+@startuml
+left to right direction
+actor Owner
+rectangle "Archibot evaluation" {
+  usecase "Choose questions and run" as Choose
+  usecase "Verify answers and citations" as Review
+  usecase "Save evaluation run" as Save
+  usecase "Resume saved run" as Resume
+  usecase "View evaluation summary" as Summary
+  usecase "Delete saved run" as Delete
+}
+Owner --> Choose
+Owner --> Review
+Owner --> Save
+Owner --> Resume
+Owner --> Summary
+Owner --> Delete
+@enduml

@@ -1,0 +1,26 @@
+@startuml state-archibot-evaluation-review
+title Archibot single-question review: autosave and conflict recovery (BR-018, BR-020, BR-021, UX-022, UX-025, UX-027)
+[*] --> Loading : open /evaluations/{run}/items/{question}
+Loading --> NotFound : 403 or 404
+Loading --> LoadFailed : network, 5xx or 503
+LoadFailed --> Loading : Retry now
+Loading --> Reviewing : item loaded (evidence, assessment, review at version n)
+Reviewing --> Pending : note edited (saves after a pause or on leaving the note)
+Reviewing --> Saving : verdict changed (saves at once, If-Match n)
+Pending --> Saving : pause, blur, hidden tab or leaving the screen
+Saving --> Saved : 200, version n+1; edits made meanwhile are sent next
+Saved --> Reviewing
+Saving --> Conflict : 412 stale ETag, local edits kept
+Conflict --> Saving : Keep my edits and continue (re-read, resend on the new version)
+Conflict --> Reviewing : Discard and reload
+Saving --> Refused : 400 or 422 or 429, message shown, edits kept
+Refused --> Saving : Retry save
+Saving --> Unsure : network, 5xx, 408, 425 or 503, outcome unknown
+Unsure --> Saving : Retry save (identical request only)
+Unsure --> Saving : another edit first re-reads the item, then saves
+Saving --> Blocked : 403 or 404, edits kept on the page, no retry
+note right of Conflict : A 412 is told from a 422 by status; both use the validation code
+note right of Unsure : A kept request is reused only for the immediate identical retry
+note right of Reviewing : Automated outcome and owner verdict are shown separately; a score that rounds to 80.0 but failed shows its reason beside it
+NotFound --> [*]
+@enduml

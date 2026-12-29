@@ -25,6 +25,10 @@ Search the project skills/catalog.yaml, then available local skills before broad
 
 Follow the included operating guide's skill-selection and execution procedure. Resolve catalog instruction paths against the project skills directory. Inspect project-local .agents/skills and .claude/skills and the host's installed skill list, then use find-skills or external candidates when a gap remains. Supply the task and approved inputs, follow the chosen SKILL.md and relevant resources, and record its source revision, result and owner decision. Read skills outside the project from their actual host-provided or reviewed source paths.
 
+## Architecture interviews
+
+For every architecture phase, involve the owner before settling material design decisions. Ask one question at a time. Explain why the choice matters, recommend an option, and describe the practical tradeoffs and viable alternatives. Wait for the owner's answer before treating a choice as settled. Record decisions and open questions as the interview progresses. Present the resulting architecture and contracts for final owner approval before orchestration.
+
 ## Delivery rules
 
 Archibot is a single-author project. The repository owner, `issacamara`, is the sole human approver. Record the owner's decisions from chat against the exact artifact commit or PR head. GitHub branch protection applies independently. If it requires a review the owner cannot submit on their own PR, ask the owner how to resolve the repository setting.

@@ -47,9 +47,16 @@ FailureKind = Literal["rate", "quota", "server", "timeout", "malformed"]
 class ModelFailure(Exception):
     """Fallback/backoff trigger: 429, quota, 5xx, timeout or malformed output."""
 
-    def __init__(self, kind: FailureKind):
+    def __init__(
+        self,
+        kind: FailureKind,
+        retry_after: int | None = None,
+        status: int | None = None,
+    ):
         super().__init__(kind)
         self.kind = kind
+        self.retry_after = retry_after  # seconds, when a rate limit states it
+        self.status = status  # HTTP status, when the host answered with an error
 
 
 class Rejected(Exception):
@@ -314,8 +321,11 @@ def _translate(exc: Exception, model: str | None = None) -> Exception:
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
 
 
-def _http_post(url: str, key: str, body: dict, timeout: float) -> tuple[int, Any]:
-    """POST JSON; returns (status, parsed body or None); no raise on HTTP status."""
+def _http_post(
+    url: str, key: str, body: dict, timeout: float
+) -> tuple[int, Any, str | None]:
+    """POST JSON; returns (status, parsed body or None, Retry-After header or None);
+    no raise on HTTP status."""
     req = urllib.request.Request(  # noqa: S310 - fixed https URL
         url,
         data=json.dumps(body).encode(),
@@ -323,12 +333,19 @@ def _http_post(url: str, key: str, body: dict, timeout: float) -> tuple[int, Any
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310
-            return r.status, json.load(r)
+            return r.status, json.load(r), None
     except urllib.error.HTTPError as e:
+        retry_after = e.headers.get("Retry-After")
         try:
-            return e.code, json.load(e)
+            return e.code, json.load(e), retry_after
         except ValueError:
-            return e.code, None
+            return e.code, None, retry_after
+
+
+def _seconds(header: str | None) -> int | None:
+    """Retry-After as whole seconds; the HTTP-date form counts as not stated."""
+    text = (header or "").strip()
+    return int(text) if text.isascii() and text.isdigit() and len(text) < 10 else None
 
 
 def _is_daily_limit(data: Any) -> bool:
@@ -341,14 +358,18 @@ def _is_daily_limit(data: Any) -> bool:
 class OpenRouterTransport:
     """OpenRouter implementation (ADR-008); `post` is injectable for tests."""
 
-    def __init__(self, api_key: str, post: Callable[..., tuple[int, Any]] = _http_post):
+    def __init__(
+        self,
+        api_key: str,
+        post: Callable[..., tuple[int, Any, str | None]] = _http_post,
+    ):
         self._key = api_key
         self._post = post
 
     def _call(self, path: str, body: dict, timeout: float) -> dict:
         model = body.get("model")
         try:
-            status, data = self._post(
+            status, data, header = self._post(
                 f"{OPENROUTER_URL}{path}", self._key, body, timeout
             )
         except TimeoutError:
@@ -360,15 +381,28 @@ class OpenRouterTransport:
             code = data["error"].get("code")
             status = code if isinstance(code, int) and status == 200 else status
             if status == 200:
-                raise ModelFailure("server")
+                raise ModelFailure("server", status=status)
         if status == 200 and isinstance(data, dict):
             return data
         if status == 429:
-            raise ModelFailure("quota" if _is_daily_limit(data) else "rate")
+            if _is_daily_limit(data):
+                raise ModelFailure("quota")
+            retry_after = _seconds(header)
+            # who throttled, never the message: it is provider text
+            error = data.get("error") if isinstance(data, dict) else None
+            meta = error.get("metadata") if isinstance(error, dict) else None
+            upstream = isinstance(meta, dict) and meta.get("provider_name")
+            log.warning(
+                "rate_limited model=%s source=%s retry_after=%s",
+                model,
+                "provider" if upstream else "openrouter",
+                retry_after,
+            )
+            raise ModelFailure("rate", retry_after)
         if status in (408, 504):
-            raise ModelFailure("timeout")
+            raise ModelFailure("timeout", status=status)
         if status >= 500:
-            raise ModelFailure("server")
+            raise ModelFailure("server", status=status)
         if status in (404, 410):
             # Free models are withdrawn without notice; log the model id only.
             log.error("model_withdrawn status=%s model=%s", status, model)

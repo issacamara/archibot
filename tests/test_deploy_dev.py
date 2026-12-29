@@ -203,7 +203,7 @@ def test_workflow_triggers_and_least_privilege():
     on = wf.get("on") or wf[True]
     assert on["push"]["branches"] == ["development"] and "workflow_dispatch" in on
     assert wf["permissions"] == {"contents": "read"}
-    assert list(wf["jobs"]) == ["deploy"]
+    assert list(wf["jobs"]) == ["deploy", "worker"]  # worker: issue #101 rollout
     assert wf["jobs"]["deploy"]["permissions"] == {
         "contents": "read",
         "id-token": "write",
@@ -413,7 +413,7 @@ def _ignored(block):
 
 def test_service_ignores_env_and_exposes_service_runtime():
     tf = Path("infra/app/main.tf").read_text()
-    service = _tf_block(tf, 'resource "google_cloud_run_v2_service" "app"')
+    service = _tf_block(tf, 'resource "google_cloud_run_v2_service" "web"')
     assert "template[0].containers[0].env" in _ignored(service)
     output = _tf_block(tf, 'output "service_runtime"')
     value = re.search(r"value\s*=\s*\{(.*)\}", output, re.S).group(1)
